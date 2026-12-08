@@ -8,7 +8,7 @@ Coding agents: [skills/scm/SKILL.md](skills/scm/SKILL.md).
 
 ## Motivation
 
-In 2023, the DINOv2 paper showed that a frozen foundation model can produce general-purpose features that work with a simple downstream classifier, without finetuning the backbone. That result is what led Nathan Burg to start this project the same year.
+In 2023, the DINOv2 paper showed that a frozen foundation model can produce general-purpose features that work with a simple downstream classifier, without finetuning the backbone. That result is what inspired me to start this project the same year, and it has been a toolkit I've used ever since.
 
 > These models could greatly simplify the use of images in any system by producing general-purpose visual features, i.e., features that work across image distributions and tasks without finetuning.
 
