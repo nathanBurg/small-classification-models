@@ -7,6 +7,7 @@ mod registry;
 #[path = "fixtures/oracle/tabular.rs"]
 mod tabular;
 
+use scm_core::redact::Redactor;
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
 
@@ -26,9 +27,12 @@ fn run(root: &Path, home: &Path, json_mode: bool, args: &[&str]) -> Value {
         .args(args)
         .output()
         .unwrap();
+    let raw_root = root.to_str().unwrap();
+    let shown_root = Redactor::from_env().text(raw_root, true);
     let stdout = String::from_utf8(output.stdout)
         .unwrap()
-        .replace(root.to_str().unwrap(), "{scratch}");
+        .replace(raw_root, "{scratch}")
+        .replace(&shown_root, "{scratch}");
     let body = if json_mode {
         serde_json::from_str(&stdout).unwrap_or_else(|error| {
             panic!(

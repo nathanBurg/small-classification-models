@@ -44,6 +44,26 @@ regexes = [
     '''(?i)^modal(?:id|secret)value$''',
 ]
 
+[[rules.allowlists]]
+description = "Pinned tokenizer git revisions in golden encoder manifests"
+condition = "AND"
+paths = [
+    '''(?:^|/)tests/golden/encoders/(?:e5-small-v2|minilm-l6)/golden_manifest\.json$''',
+]
+regexes = [
+    '''^(?:ffb93f3bd4047442299a41ebb6fa998a38507c52|1110a243fdf4706b3f48f1d95db1a4f5529b4d41)$''',
+]
+
+[[rules.allowlists]]
+description = "Fake member token in a deleted Python test, present only in dev git history"
+condition = "AND"
+paths = [
+    '''(?:^|/)tests/python/cli/test_validation_input\.py$''',
+]
+regexes = [
+    '''^Qm7benchLeakTok9ZZZZ$''',
+]
+
 [[rules]]
 id = "huggingface-access-token"
 

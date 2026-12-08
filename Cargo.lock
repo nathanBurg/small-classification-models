@@ -1696,9 +1696,9 @@ dependencies = [
 
 [[package]]
 name = "parquet"
-version = "59.3.2"
+version = "59.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8eb260d566f2fbdabe356d26aaa5d13403aac29b5b4e44463b8f9bd7b2b12680"
+checksum = "20033034bc38d6bbb14518717e115cceed4bce3f2425232034a6f6be91877425"
 dependencies = [
  "ahash",
  "brotli",
@@ -2041,7 +2041,7 @@ dependencies = [
 
 [[package]]
 name = "scm-cache"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hex",
  "scm-core",
@@ -2053,7 +2053,7 @@ dependencies = [
 
 [[package]]
 name = "scm-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -2082,7 +2082,7 @@ dependencies = [
 
 [[package]]
 name = "scm-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hex",
  "json-canon",
@@ -2098,7 +2098,7 @@ dependencies = [
 
 [[package]]
 name = "scm-data"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "parquet",
  "scm-core",
@@ -2109,7 +2109,7 @@ dependencies = [
 
 [[package]]
 name = "scm-embed"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ndarray",
  "scm-core",
@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "scm-encoders"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jpeg-decoder",
  "ndarray",
@@ -2132,7 +2132,7 @@ dependencies = [
 
 [[package]]
 name = "scm-eval"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "scm-core",
  "serde_json",
@@ -2141,7 +2141,7 @@ dependencies = [
 
 [[package]]
 name = "scm-models"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hex",
  "libc",
@@ -2157,7 +2157,7 @@ dependencies = [
 
 [[package]]
 name = "scm-sweep"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "candle-core",
  "libc",
@@ -2175,7 +2175,7 @@ dependencies = [
 
 [[package]]
 name = "scm-sweep-metal"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "candle-core",
 ]
@@ -2241,9 +2241,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

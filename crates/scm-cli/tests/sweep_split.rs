@@ -9,6 +9,7 @@ use parquet::file::reader::{FileReader, SerializedFileReader};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
+use scm_core::redact::Redactor;
 use scm_sweep::NamedCv;
 
 fn text(v: &Value) -> &str {
@@ -160,11 +161,15 @@ fn manifest_cv_matches_python_folds_ridge_and_validation() {
     assert_eq!(named["cv_metrics"], trial["cv_metrics"]);
     fs::remove_file(splits.join("recorded.parquet")).unwrap();
     restore();
+    let raw_root = root.to_str().unwrap();
+    let shown_root = Redactor::from_env().text(raw_root, true);
     for case in array(&cases[1]) {
         apply(&splits, &case[1]);
         let error = &sweep(text(&case[0]), 5)["error"];
         assert_eq!(error["code"], "INVALID_INPUT");
-        let message = text(&error["message"]).replace(root.to_str().unwrap(), "{scratch}");
+        let message = text(&error["message"])
+            .replace(raw_root, "{scratch}")
+            .replace(&shown_root, "{scratch}");
         assert_eq!(message, text(&case[2]));
         restore();
     }

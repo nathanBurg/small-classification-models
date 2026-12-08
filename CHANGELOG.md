@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 - 2026-12-08
+### Fixed
+- Public GitHub Actions CI: gitleaks false positives on pinned tokenizer revisions, RustSec advisories RUSTSEC-2026-0595, -0649, -0650 and -0659 (parquet 59.3.3, serde_json 1.0.157), and tests that depended on the checkout being outside $HOME.
+### Documentation
+- README lists the supported modalities, encoders, and model families.
+
 ## 0.1.0 (2026-12-08)
 
 Initial public release.

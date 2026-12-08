@@ -2,7 +2,7 @@
 
 SCM uses the Rust `scm` CLI to train and run small classical models. The local tabular workflow trains on CSV or Parquet, ranks candidate heads, and saves a portable model for evaluation and prediction.
 
-**Status:** Under development (v0.1.0, alpha).
+**Status:** Under development (v0.1.1, alpha).
 
 Coding agents: [skills/scm/SKILL.md](skills/scm/SKILL.md).
 
@@ -49,10 +49,14 @@ See the [command reference](skills/scm/reference.md) and [CLI guide](docs/cli.md
 
 ```mermaid
 flowchart LR
-  Data[CSV or Parquet] --> Features[Tabular features]
-  Features --> Sweep[Automated sweeper]
+  Image[Image datasets] --> Embed[Frozen encoder embeddings]
+  Text[Text datasets] --> Embed
+  Tabular["Tabular data (CSV or Parquet)"] --> Embed
+  Embed --> Sweep[Automated sweeper]
   Sweep --> Model[Small portable model]
-  Model --> CLI[Rust scm CLI]
+  Model --> CLI[Rust scm CLI: predict and evaluate]
+  Model --> Serve[scm serve: local HTTP]
+  Serve --> Docker[Docker image]
 ```
 
 Rust `scm embed` supports image datasets with DINOv2. The default image encoder
@@ -62,6 +66,52 @@ is `dinov2-small`, selected with `--encoder dinov2-small`. The registry's
 Apache-2.0 license, which applies to the source code.
 For text embeddings, `scm embed` defaults to `minilm-l6`.
 See [encoder documentation](docs/encoders.md).
+
+### Supported modalities and encoders
+
+`scm embed` works on an imported dataset directory (`dataset.json` and `items.parquet`).
+The `--encoder` flag defaults to `minilm-l6`, so for an image or tabular dataset pass
+`--encoder` explicitly.
+
+| Modality | Encoder | Default | Dim | License | Weights |
+| --- | --- | --- | ---: | --- | --- |
+| Image | `dinov2-small` | Yes, for image | 384 | Apache-2.0 | [nathanb1/scm-dinov2-small-onnx](https://huggingface.co/nathanb1/scm-dinov2-small-onnx) |
+| Image | `dinov2-small-reg` | No | 384 | Apache-2.0 | [nathanb1/scm-dinov2-small-reg-onnx](https://huggingface.co/nathanb1/scm-dinov2-small-reg-onnx) |
+| Image | `dinov2-base` | No | 768 | Apache-2.0 | [nathanb1/scm-dinov2-base-onnx](https://huggingface.co/nathanb1/scm-dinov2-base-onnx) |
+| Image | `dinov3-vits16` | No, opt-in | 384 | DINOv3 License | [nathanb1/scm-dinov3-vits16-onnx](https://huggingface.co/nathanb1/scm-dinov3-vits16-onnx) |
+| Image | `siglip2-base` | No | 768 | Apache-2.0 | [nathanb1/scm-siglip2-base-onnx](https://huggingface.co/nathanb1/scm-siglip2-base-onnx) |
+| Text | `minilm-l6` | Yes | 384 | Apache-2.0 | [nathanb1/scm-minilm-l6-onnx](https://huggingface.co/nathanb1/scm-minilm-l6-onnx) |
+| Text | `e5-small-v2` | No | 384 | MIT | [nathanb1/scm-e5-small-v2-onnx](https://huggingface.co/nathanb1/scm-e5-small-v2-onnx) |
+| Tabular | `tabular-passthrough` | Yes, for tabular | Feature count | No weights | Built in |
+
+The tabular encoder passes the feature columns through unchanged, so its dimension is
+the number of feature columns. Audio encoders such as `clap-htsat` are not supported by
+`scm embed` yet and return `NOT_IMPLEMENTED`.
+
+### Supported model families
+
+These are the family names the sweeper recognizes in `sweep.families` of a run
+directory's `scm.yaml` or `project.json`. The default `app_baseline` preset that
+`scm sweep` runs uses a subset: for classification it tries `logreg`, `ridge`, `knn`,
+`prototype`, `rf`, `mlp`, `svc`, `lightgbm`, and `xgboost`; for regression it tries
+`ridge`, `rf`, `mlp`, `lightgbm`, and `xgboost`.
+
+| Family | Model | Classification | Regression |
+| --- | --- | :---: | :---: |
+| `logreg` | Logistic regression | Yes | No |
+| `ridge` | Ridge regression | Yes | Yes |
+| `linear_svc` | Linear SVM classifier | Yes | No |
+| `linear_svr` | Linear SVM regressor | No | Yes |
+| `svc` | Kernel SVM classifier | Yes | No |
+| `svr` | Kernel SVM regressor | No | Yes |
+| `knn` | k-nearest neighbors | Yes | No |
+| `prototype` | Nearest-centroid prototypes | Yes | No |
+| `mlp` | Multilayer perceptron | Yes | Yes |
+| `rf` | Random forest | Yes | Yes |
+| `lightgbm` | Gradient-boosted trees (LightGBM-style) | Yes | Yes |
+| `xgboost` | Gradient-boosted trees (XGBoost-style) | Yes | Yes |
+
+`svc` and `svr` support the `rbf`, `linear`, `poly`, and `sigmoid` kernels.
 
 ## Benchmarks
 

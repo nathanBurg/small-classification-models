@@ -4,6 +4,7 @@
 
 use std::process::Command;
 
+use scm_core::redact::Redactor;
 use serde_json::Value;
 
 fn run(args: &[&str]) -> (i32, String, String) {
@@ -72,7 +73,11 @@ fn json_shape_matches_the_output_contract() {
             .unwrap()
             .starts_with("2\tt-a\t0.0\t1.0\tlogreg")
     );
-    assert!(stdout.contains(&format!("sweep.json: {sweep_arg}/sweep.json")));
+    let shown_path = Redactor::from_env().text(&format!("{sweep_arg}/sweep.json"), true);
+    assert_eq!(
+        stdout.lines().last().unwrap(),
+        format!("sweep.json: {shown_path}")
+    );
 }
 
 #[test]
@@ -85,9 +90,10 @@ fn missing_sweep_matches_the_error_contract() {
     assert_eq!(envelope["success"], false);
     assert!(envelope.get("data").is_none());
     assert_eq!(envelope["error"]["code"], "NOT_FOUND");
+    let shown_path = Redactor::from_env().text(missing.to_str().unwrap(), true);
     assert_eq!(
         envelope["error"]["message"],
-        format!("Sweep not found: {}", missing.display())
+        format!("Sweep not found: {shown_path}")
     );
     assert_eq!(
         envelope["error"]["hint"],

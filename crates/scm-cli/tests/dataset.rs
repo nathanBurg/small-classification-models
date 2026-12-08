@@ -1146,7 +1146,9 @@ fn folder_paths_and_symlinks() {
     fs::remove_file(escape).unwrap();
     let escape = source.join("outside");
     symlink(&root, &escape).unwrap();
-    assert_invalid(import(), &format!("path '{}' escapes the content root", escape.display()));
+    // The CLI redacts a $HOME prefix to `~`, so compare against the same redaction.
+    let shown = scm_core::redact::Redactor::from_env().text(&escape.display().to_string(), true);
+    assert_invalid(import(), &format!("path '{shown}' escapes the content root"));
     fs::remove_file(escape).unwrap();
     for alias in ["alpha", "zeta"] {
         let link = source.join(alias);

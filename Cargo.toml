@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.85"
 authors = ["Nathan Burg"]
@@ -51,7 +51,7 @@ unicode-normalization = "0.1"
 
 # Parquet for training and raw tabular inputs, without Arrow. Pure-Rust codecs only:
 # zstd needs a C toolchain (breaks the windows-gnu cross-check).
-parquet = { version = "=59.3.2", default-features = false, features = ["snap", "lz4", "brotli", "flate2-rust_backend"] }
+parquet = { version = "=59.3.3", default-features = false, features = ["snap", "lz4", "brotli", "flate2-rust_backend"] }
 
 # Batched head sweep. CPU kernels only; the macOS `metal` feature is opt-in.
 # 0.9.1 is the newest candle-core that builds on this workspace's Rust 1.85.

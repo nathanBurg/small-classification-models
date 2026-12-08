@@ -1,3 +1,4 @@
+use scm_core::redact::Redactor;
 use scm_data::read_items;
 use serde_json::Value;
 use std::fs;
@@ -32,7 +33,12 @@ fn inspect(cmd: &mut Command, dir: &Path) -> (i32, Value) {
     } else {
         let mut error = envelope["error"].clone();
         let message = error["message"].as_str().unwrap();
-        error["message"] = message.replace(dir.to_str().unwrap(), "DATASET_DIR").into();
+        let raw_dir = dir.to_str().unwrap();
+        let shown_dir = Redactor::from_env().text(raw_dir, true);
+        error["message"] = message
+            .replace(raw_dir, "DATASET_DIR")
+            .replace(&shown_dir, "DATASET_DIR")
+            .into();
         (output.status.code().unwrap(), error)
     }
 }

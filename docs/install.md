@@ -23,7 +23,7 @@ Raw image and text folders are outside that training path. See the
 [encoder guide](encoders.md) for the separate Rust text embedding command.
 
 Release archives are published on the GitHub Releases page as
-`scm-<version>-<target>.tar.gz` with a `SHA256SUMS` file. For 0.1.0, the
+`scm-<version>-<target>.tar.gz` with a `SHA256SUMS` file. For 0.1.1, the
 x86_64 Linux archive is provided. For other platforms, build from source.
 
 ## Rust CLI build
@@ -63,7 +63,7 @@ extracting. The default prefix is `$HOME/.local/bin`. Override it with
 and prints the plan without writing to the prefix.
 
 `--source` overrides `SCM_RELEASE_BASE`. The default is the GitHub release download
-URL for `v0.1.0`. HTTPS downloads require
+URL for `v0.1.1`. HTTPS downloads require
 `curl --proto '=https' --proto-redir '=https'`. The installer refuses
 `http://` and copies files directly from `file://` and local directories.
 

@@ -354,6 +354,6 @@ if [ -z "$prefix" ]; then
   fi
 fi
 if [ -z "$source" ]; then
-  source=${SCM_RELEASE_BASE:-https://github.com/nathanBurg/small-classification-models/releases/download/v0.1.0}
+  source=${SCM_RELEASE_BASE:-https://github.com/nathanBurg/small-classification-models/releases/download/v0.1.1}
 fi
 install_binary "$source" "$prefix"

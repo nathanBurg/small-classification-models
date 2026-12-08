@@ -2,6 +2,7 @@
 #[path = "fixtures/oracle/tabular.rs"]
 mod tabular;
 
+use scm_core::redact::Redactor;
 use scm_models::Model;
 use serde_json::{Value, json};
 use std::fs;
@@ -30,9 +31,15 @@ fn train(root: &Path, source: &str, out: &str, flags: &[&str], status: i32) -> V
 }
 
 fn normalized(value: Value, root: &Path) -> Value {
-    let path = json!(root).to_string();
-    let scratch = path.trim_matches('"');
-    serde_json::from_str(&value.to_string().replace(scratch, "{scratch}")).unwrap()
+    let raw_root = root.to_str().unwrap();
+    let shown_root = Redactor::from_env().text(raw_root, true);
+    let raw_json = json!(raw_root).to_string();
+    let shown_json = json!(shown_root).to_string();
+    let normalized = value
+        .to_string()
+        .replace(&raw_json[1..raw_json.len() - 1], "{scratch}")
+        .replace(&shown_json[1..shown_json.len() - 1], "{scratch}");
+    serde_json::from_str(&normalized).unwrap()
 }
 
 fn files(dir: &Path) -> Vec<PathBuf> {
