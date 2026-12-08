@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Golden fixture for cache key computation: sha256('scm-cache-v1|{encoder_fp}|{content_sha}')",
+  "test_cases": [
+    {
+      "name": "basic-cache-key",
+      "encoder_fingerprint": "e8b8f3a9c4d2e1f0a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8",
+      "content_sha256": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
+      "expected_key": "4bd4c7f058b50274dc3f0e334688ec7908edc857f426f2063b011805d9aabf34"
+    },
+    {
+      "name": "different-content-different-key",
+      "encoder_fingerprint": "e8b8f3a9c4d2e1f0a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8",
+      "content_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "expected_key": "f00ffed33759640a7f258ba17bf98174c86ffd3bf724dc87c8c5ddbb46800730"
+    }
+  ],
+  "format": "sha256('scm-cache-v1|' + encoder_fingerprint + '|' + content_sha256)"
+}

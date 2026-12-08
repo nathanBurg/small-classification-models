@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "name": "e5-small-v2",
+  "modality": "text",
+  "model_id": "intfloat/e5-small-v2",
+  "revision": "abcdef1234567890abcdef1234567890abcdef12",
+  "pooling": "mean",
+  "dim": 384,
+  "max_length": 512,
+  "dtype": "float32",
+  "preprocess": {
+    "kind": "text",
+    "max_length": 512,
+    "prefix": "query: "
+  },
+  "backends": ["transformers"],
+  "license": "mit",
+  "gated": false,
+  "extra": {
+    "passage_prefix": "passage: "
+  }
+}

@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "id": "image/example",
+  "protocol": "full",
+  "dataset": {
+    "hf_id": "example/images",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "config_name": "default",
+    "gated": false,
+    "split": {
+      "kind": "official"
+    },
+    "split_map": {
+      "train": "train",
+      "test": "test"
+    },
+    "columns": {
+      "input": "image",
+      "label": "label",
+      "extra_role": [
+        "path",
+        "caption"
+      ]
+    },
+    "license": "apache-2.0",
+    "license_class": "permissive",
+    "benchmark_only": false,
+    "checksums": {
+      "train.parquet": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  },
+  "task": {
+    "type": "classification",
+    "primary_metric": "accuracy",
+    "secondary_metrics": [
+      "macro_f1"
+    ]
+  },
+  "encoders": [
+    "dinov2-small"
+  ],
+  "sweep": {
+    "families": [
+      "logreg"
+    ],
+    "budget": {
+      "max_trials": 10
+    },
+    "seed": 4294967296
+  },
+  "hardware": {
+    "embed": "box-8vcpu-x86_64",
+    "latency": "box-8vcpu-x86_64",
+    "threads": [
+      1,
+      8
+    ]
+  },
+  "baselines": [
+    {
+      "name": "cited probe",
+      "metric": "accuracy",
+      "value": 0.9,
+      "verified": true,
+      "source": "arXiv 0000.00000 Table 1"
+    },
+    {
+      "name": "unpublished",
+      "metric": "accuracy",
+      "value": null,
+      "verified": false,
+      "notes": "UNVERIFIED"
+    }
+  ],
+  "parity": {
+    "reference_backend": "sklearn",
+    "candidate_backend": "rust",
+    "families": [
+      "logreg"
+    ],
+    "tolerances": "default"
+  },
+  "report": {
+    "compare": [
+      "accuracy",
+      "macro_f1",
+      "encoder_ms_p50",
+      "head_ms_p50",
+      "end_to_end_ms_p50",
+      "artifact_bytes",
+      "head_bytes"
+    ]
+  },
+  "tiers": {
+    "smoke": {
+      "max_items": 100,
+      "sampling": "stratified",
+      "seed": 4294967296
+    }
+  },
+  "fewshot": {
+    "k": [
+      1,
+      5
+    ],
+    "seeds": [
+      0,
+      4294967296
+    ]
+  }
+}

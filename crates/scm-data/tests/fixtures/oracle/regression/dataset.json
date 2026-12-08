@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "name": "regression",
+  "version": "sha256:bf646fedd6136cc2ab6fcf2686a9523c07b3cdb89a988aff700f8f03788813dd",
+  "task": {
+    "type": "regression",
+    "target": "label"
+  },
+  "modalities": {
+    "text": "text"
+  },
+  "created_at": "2026-01-01T00:00:00Z"
+}

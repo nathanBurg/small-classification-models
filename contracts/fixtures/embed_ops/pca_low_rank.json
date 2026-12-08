@@ -1,0 +1,41 @@
+{
+  "components": {
+    "hex": "3f800000000000000000000000000000000000003f800000",
+    "shape": [
+      2,
+      3
+    ]
+  },
+  "encoding": "ieee754-binary32-hex",
+  "expected": {
+    "hex": "bfc0000000000000bf000000000000003f000000000000003fc0000000000000",
+    "shape": [
+      4,
+      2
+    ]
+  },
+  "explained_variance": {
+    "hex": "3fd5555500000000",
+    "shape": [
+      2
+    ]
+  },
+  "input": {
+    "hex": "3f8000000000000000000000400000000000000000000000404000000000000000000000408000000000000000000000",
+    "shape": [
+      4,
+      3
+    ]
+  },
+  "mean": {
+    "hex": "402000000000000000000000",
+    "shape": [
+      3
+    ]
+  },
+  "n_components": 2,
+  "note": "Rank 1 with k=2. The null explained variance is below 1e-8, so whitening is rejected instead of amplifying by ~1e6.",
+  "op": "pca",
+  "seed": 53,
+  "whiten_rejected": true
+}

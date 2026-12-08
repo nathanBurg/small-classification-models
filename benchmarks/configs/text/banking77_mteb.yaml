@@ -1,0 +1,93 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: text/banking77_mteb
+protocol: mteb
+dataset:
+  hf_id: mteb/banking77
+  revision: 0fd18e25b25c072e09e0d92ab615fda904d66300
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    test: test
+  license: 'Pinned revision 0fd18e25 has no dataset card and no license field (siblings: train.jsonl,
+    test.jsonl, prepare_data.py). Upstream PolyAI-LDN/task-specific-datasets LICENSE is CC BY 4.0
+    (github.com/PolyAI-LDN/task-specific-datasets). That license is not stated on the pinned Hub card,
+    so license_class is unknown. benchmark_only stays false, the previous research decision.'
+  license_class: unknown
+  benchmark_only: false
+  config_name: default
+  columns:
+    input: text
+    label: label
+  notes: 'Pinned to the jsonl revision MTEB evaluated (0fd18e25…, 10,003/3,080 = original PolyAI). Current
+    HEAD 18072d26… is parquet with deduplicated 9,993/3,076. PolyAI/banking77 is a loading script -> rejected.
+    MTEB classification: sklearn LogisticRegression(max_iter=100) on frozen embeddings, train split undersampled
+    to samples_per_label (default 8; EmotionClassification overrides 16) per experiment, mean of n_experiments=10
+    (mteb/abstasks/AbsTaskClassification.py @1.12.75). This is a FEW-SHOT-style protocol, not a full-train
+    probe. MTEB protocol, reported separately from the full probe: LogisticRegression(max_iter=100) on
+    train undersampled to 8 samples per label, mean of 10 experiments.'
+task:
+  type: classification
+  primary_metric: accuracy
+  secondary_metrics: [macro_f1]
+encoders: [minilm-l6, e5-small-v2, bge-small-en-v1.5]
+pending_encoders: [bge-small-en-v1.5]
+sweep:
+  families: [logreg, linear_svc, svc, knn, ridge, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: all-MiniLM-L6-v2 (MTEB logReg (few-shot style))
+  metric: accuracy
+  value: 0.8004
+  verified: true
+  source: https://github.com/embeddings-benchmark/results/blob/6dc609bacf737ea0ddb3799008116f775df12eda/results/sentence-transformers__all-MiniLM-L6-v2/8b3219a92973c328a8e22fadcfa821b5dc75636a/Banking77Classification.json (mteb 1.12.75 @ 5c73ae9079a07e31cc73c9c2a6aea3244ea971ce)
+  notes: MTEB logReg (few-shot style)
+- name: e5-small-v2 (MTEB logReg (few-shot style))
+  metric: accuracy
+  value: 0.8164
+  verified: true
+  source: https://github.com/embeddings-benchmark/results/blob/6dc609bacf737ea0ddb3799008116f775df12eda/results/intfloat__e5-small-v2/external/Banking77Classification.json (mteb 1.12.75 @ 5c73ae9079a07e31cc73c9c2a6aea3244ea971ce)
+  notes: MTEB logReg (few-shot style)
+- name: bge-small-en-v1.5 (MTEB logReg (few-shot style))
+  metric: accuracy
+  value: 0.8574
+  verified: true
+  source: https://github.com/embeddings-benchmark/results/blob/6dc609bacf737ea0ddb3799008116f775df12eda/results/BAAI__bge-small-en-v1.5/external/Banking77Classification.json (mteb 1.12.75 @ 5c73ae9079a07e31cc73c9c2a6aea3244ea971ce)
+  notes: MTEB logReg (few-shot style)
+- name: Fine-tuned SOTA
+  metric: accuracy
+  value: null
+  verified: false
+  source: UNVERIFIED
+  notes: UNVERIFIED — value intentionally null
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, logreg, linear_svc, knn]
+  tolerances: default
+report:
+  compare: [accuracy, macro_f1, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  smoke:
+    sampling: stratified
+    seed: 0
+    max_items: 13083
+    note: full set (10,003 + 3,080 texts) — text embeds fast on CPU; or 30/class train subset if CI time
+      is tight
+  full:
+    sampling: stratified
+    seed: 0
+    note: 10,003 / 3,080 at the MTEB-pinned revision
+    max_items: 13083
+fewshot:
+  k: [1, 5, 10, 50]
+  seeds: [0, 1, 2, 3, 4]

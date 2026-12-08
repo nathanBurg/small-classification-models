@@ -1,0 +1,7 @@
+# Suite manifest validated by contracts/schemas/benchmark_suite.json.
+schema_version: 1
+suite: smoke
+description: AskUbuntu reranking smoke. First test queries, dispatched by scm bench repro.
+members:
+- id: reranking/askubuntu
+  tier: smoke

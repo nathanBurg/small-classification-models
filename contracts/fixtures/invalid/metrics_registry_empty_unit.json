@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "metrics": [
+    {
+      "name": "accuracy",
+      "tasks": [
+        "classification"
+      ],
+      "direction": "maximize",
+      "range": [
+        0.0,
+        1.0
+      ],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Accuracy"
+    }
+  ],
+  "system_metrics": [
+    {
+      "name": "fit_seconds",
+      "direction": "minimize",
+      "unit": "",
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Fit time"
+    }
+  ],
+  "optimize_for_aliases": {
+    "latency": [
+      "fit_seconds"
+    ]
+  },
+  "default_primary": {
+    "classification": "accuracy",
+    "regression": "accuracy",
+    "reranking": "accuracy",
+    "relevance_scoring": "accuracy",
+    "quality_scoring": "accuracy",
+    "anomaly_detection": "accuracy",
+    "similarity": "accuracy"
+  }
+}

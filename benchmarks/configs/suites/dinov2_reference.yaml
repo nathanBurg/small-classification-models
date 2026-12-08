@@ -1,0 +1,16 @@
+# Suite manifest validated by contracts/schemas/benchmark_suite.json.
+# Table 8 reference for registered dinov2-small. The probe is scm.bench.dinov2_probe.
+schema_version: 1
+suite: full
+description: >-
+  DINOv2 ViT-S/14 linear probes on CIFAR-10, Oxford-IIIT Pets, and DTD at the full
+  tier. Members keep the image-config dataset ids and splits. The probe is
+  scm.bench.dinov2_probe. suite is full because the manifest schema has no other
+  reference name; this file is not the whole-benchmark suite.
+members:
+- id: reference/dinov2_cifar10
+  tier: full
+- id: reference/dinov2_oxford_pets
+  tier: full
+- id: reference/dinov2_dtd
+  tier: full

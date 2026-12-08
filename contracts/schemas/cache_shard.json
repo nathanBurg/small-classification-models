@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/schemas/cache_shard.json",
+  "title": "CacheShard",
+  "description": "Embedding cache shard metadata. Shard keys = raw content_sha256 (D1), not the derived embedding_key.",
+  "type": "object",
+  "properties": {
+    "safetensors_metadata": {
+      "type": "object",
+      "description": "__metadata__ dict in the safetensors file",
+      "required": [
+        "schema_version",
+        "fingerprint"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1"
+        },
+        "fingerprint": {
+          "type": "string",
+          "description": "Encoder fingerprint"
+        },
+        "backend": {
+          "type": "string",
+          "description": "Backend that produced the embeddings"
+        },
+        "backend_version": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC with Z (D2)"
+        }
+      },
+      "additionalProperties": false
+    },
+    "tensors": {
+      "type": "object",
+      "properties": {
+        "vectors": {
+          "type": "string",
+          "description": "f32 [n, dim] - raw (un-normalized) embeddings"
+        },
+        "keys": {
+          "type": "string",
+          "description": "u8 [n, 32] - raw content_sha256 bytes (D1)"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

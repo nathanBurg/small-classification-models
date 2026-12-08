@@ -1,0 +1,58 @@
+# Gitleaks configuration. Default rules run; only known fixture false positives are ignored.
+# Allowlists hang off the inherited rules. Gitleaks 8.21 applies `condition = "AND"`
+# on rule allowlists, and ignores a global `[[allowlists]]` block.
+title = "gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+# Digests sit next to key names in these fixtures. The regex is required, so a
+# real credential in one of these files is still reported.
+[[rules.allowlists]]
+description = "SHA-256 digests in cache and fingerprint fixtures"
+condition = "AND"
+paths = [
+    '''(?:^|/)contracts/fixtures/cache/[^/]+\.json$''',
+    '''(?:^|/)contracts/fixtures/fingerprint/[^/]+\.json$''',
+    '''(?:^|/)crates/scm-cache/tests/fixtures/cache/expected\.json$''',
+]
+regexes = [
+    '''(?i)^[a-f0-9]{64}$''',
+]
+
+[[rules.allowlists]]
+description = "Fake Hugging Face tokens in tests"
+condition = "AND"
+paths = [
+    '''(?:^|/)tests/''',
+]
+regexes = [
+    '''(?i)^hf_[A-Za-z0-9_']*(?:fake|testtoken|notreal|supersecret|token_value)[A-Za-z0-9_']*$''',
+]
+
+[[rules.allowlists]]
+description = "Fake Modal tokens in tests"
+condition = "AND"
+paths = [
+    '''(?:^|/)tests/''',
+]
+regexes = [
+    '''(?i)^modal[-_]fake[-_][A-Za-z0-9_-]+$''',
+    '''(?i)^modal(?:id|secret)value$''',
+]
+
+[[rules]]
+id = "huggingface-access-token"
+
+[[rules.allowlists]]
+description = "Fake Hugging Face tokens in tests"
+condition = "AND"
+paths = [
+    '''(?:^|/)tests/''',
+]
+regexes = [
+    '''(?i)^hf_[A-Za-z0-9_']*(?:fake|testtoken|notreal|supersecret|token_value)[A-Za-z0-9_']*$''',
+]

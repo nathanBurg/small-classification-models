@@ -1,0 +1,17 @@
+[package]
+name = "scm-embed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Embedding utilities: pooling, normalization, PCA, fusion"
+
+[dependencies]
+scm-core.workspace = true
+ndarray.workspace = true
+
+[dev-dependencies]
+ndarray.workspace = true
+serde_json.workspace = true

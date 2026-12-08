@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "fingerprint": "fd608f32921ae4e3a9a86dd12c3f57eb2ca60f6d358497d8541e7554d26cf27e",
+  "shards": {
+    "part-01KF0RDQG0248H248H248H248H.safetensors": {
+      "count": 2,
+      "size_bytes": 440
+    },
+    "part-01KF0RDQG048H248H248H248H2.safetensors": {
+      "count": 2,
+      "size_bytes": 440
+    }
+  }
+}

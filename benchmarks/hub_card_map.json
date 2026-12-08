@@ -1,0 +1,6 @@
+{
+  "metric_keys": ["accuracy", "macro_f1", "f1", "map", "mrr", "ndcg@10", "rmse", "spearman"],
+  "repro_command": "scm bench repro --tier {tier}",
+  "run_command": "scm bench run --tier {tier}",
+  "family_when_best_c": "linear"
+}

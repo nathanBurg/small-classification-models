@@ -1,0 +1,11 @@
+# SCM Code Owners
+# These owners will be requested for review on PRs that touch matching files.
+
+# Default owner
+* @nathanBurg
+
+# Contracts require maintainer review
+/contracts/ @nathanBurg
+
+# CI configuration
+/.github/ @nathanBurg

@@ -1,0 +1,47 @@
+{
+  "components": {
+    "hex": "3f3504f3bf3504f3",
+    "shape": [
+      1,
+      2
+    ]
+  },
+  "encoding": "ieee754-binary32-hex",
+  "expected": {
+    "hex": "3fa2eadbbfc71f0b402bf7e7c03e11ff3f10d0c2",
+    "shape": [
+      5,
+      1
+    ]
+  },
+  "expected_whiten": {
+    "hex": "3f104836bf3058423f984c39bfa8543f3e804030",
+    "shape": [
+      5,
+      1
+    ]
+  },
+  "explained_variance": {
+    "hex": "40a33333",
+    "shape": [
+      1
+    ]
+  },
+  "input": {
+    "hex": "3f800000bf800000bf8000003f80000040000000c0000000c0000000400000003f000000bf000000",
+    "shape": [
+      5,
+      2
+    ]
+  },
+  "mean": {
+    "hex": "3dcccccdbdcccccd",
+    "shape": [
+      2
+    ]
+  },
+  "n_components": 1,
+  "note": "Equal-magnitude coordinates on a rank-1 direction. The sign tie-break keeps the smallest index positive.",
+  "op": "pca",
+  "seed": 53
+}

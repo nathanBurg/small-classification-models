@@ -1,0 +1,92 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: regression/stsb_mteb
+protocol: mteb
+dataset:
+  hf_id: mteb/stsbenchmark-sts
+  revision: b0fddb56ed78048fa8b90373c8a3cfc37b684831
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    validation: validation
+    test: test
+  license: 'card: unknown mixed sources (SemEval STS 2012-2017); card ''unknown'''
+  license_class: unknown
+  benchmark_only: true
+  config_name: default
+  columns:
+    input: [sentence1, sentence2]
+    label: score
+  notes: 'Format: jsonl.gz (no parquet) at the MTEB revision; sentence-transformers/stsb (parquet, sha
+    ab7a5ac0…, scores rescaled 0-1) is an equivalent alternative. SCM task = regression head over pair
+    features ([u*v, |u-v|, cos]) vs the zero-shot cosine baseline. Pearson from the research notes is
+    recorded as plcc. MTEB STS protocol,
+    reported separately from a trained probe: zero-shot cosine Spearman, no training.'
+task:
+  type: regression
+  primary_metric: spearman
+  secondary_metrics: [rmse, plcc]
+encoders: [minilm-l6, e5-small-v2, bge-small-en-v1.5]
+pending_encoders: [bge-small-en-v1.5]
+sweep:
+  families: [ridge, svr, knn, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: all-MiniLM-L6-v2 (MTEB STS zero-shot cosine Spearman (no training))
+  metric: spearman
+  value: 0.8203
+  verified: true
+  source: MTEB results repo github.com/embeddings-benchmark/results results/sentence-transformers__all-MiniLM-L6-v2/8b3219a92973c328a8e22fadcfa821b5dc75636a/STSBenchmark.json
+    (mteb 1.12.75)
+  notes: MTEB STS zero-shot cosine Spearman (no training)
+- name: e5-small-v2 (MTEB STS zero-shot cosine Spearman (no training))
+  metric: spearman
+  value: 0.8595
+  verified: true
+  source: https://github.com/embeddings-benchmark/results/blob/6dc609bacf737ea0ddb3799008116f775df12eda/results/intfloat__e5-small-v2/external/STSBenchmark.json
+  notes: MTEB STS zero-shot cosine Spearman (no training)
+- name: bge-small-en-v1.5 (MTEB STS zero-shot cosine Spearman (no training))
+  metric: spearman
+  value: 0.8586
+  verified: true
+  source: https://github.com/embeddings-benchmark/results/blob/6dc609bacf737ea0ddb3799008116f775df12eda/results/BAAI__bge-small-en-v1.5/external/STSBenchmark.json
+  notes: MTEB STS zero-shot cosine Spearman (no training)
+- name: BERT-Base fine-tuned (GLUE test server)
+  metric: spearman
+  value: 0.858
+  verified: true
+  source: arXiv 1810.04805 (BERT) Table 1
+  notes: full fine-tuning; GLUE reports Spearman for STS-B in Table 1
+- name: XLNet-Large fine-tuned (dev, Pearson)
+  metric: plcc
+  value: 0.925
+  verified: true
+  source: arXiv 1906.08237 (XLNet) Table 5
+  notes: full fine-tuning, dev; paper reports Pearson, stored as plcc
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, knn]
+  tolerances: default
+report:
+  compare: [spearman, rmse, plcc, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  smoke:
+    sampling: random
+    seed: 0
+    max_items: 8628
+    note: full set (5,749 / 1,500 / 1,379 pairs) — tiny
+  full:
+    sampling: random
+    seed: 0
+    note: same
+    max_items: 8628

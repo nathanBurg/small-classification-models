@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "sweep_id": "sw-0001",
+  "started_at": "2026-01-15T12:00:00Z",
+  "finished_at": "2026-01-15T12:05:00Z",
+  "dataset": {
+    "name": "pets",
+    "version": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "n_train": 1000
+  },
+  "task": {
+    "type": "classification",
+    "target": "label",
+    "primary_metric": "accuracy"
+  },
+  "search": {
+    "backend": "random",
+    "seed": 42,
+    "cv": {"splits": "stratified-5fold"},
+    "budget": {"max_trials": 20, "max_minutes": 5}
+  },
+  "objectives": {"accuracy": 1.0, "head_ms_p50": -0.1},
+  "hardware": {"profile": "box-8vcpu-x86_64", "executor": "local"},
+  "n_trials": {"ok": 18, "failed": 1, "pruned": 1},
+  "best_trial_id": "t-0042",
+  "pareto_trial_ids": ["t-0042", "t-0007"],
+  "trials_file": "trials.jsonl"
+}

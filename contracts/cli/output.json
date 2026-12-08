@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/cli/output.json",
+  "title": "CliOutput",
+  "description": "Standard CLI JSON output wrapper",
+  "type": "object",
+  "required": [
+    "success"
+  ],
+  "properties": {
+    "success": {
+      "type": "boolean"
+    },
+    "data": {
+      "description": "Command-specific result data"
+    },
+    "error": {
+      "$ref": "error.json"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false
+}

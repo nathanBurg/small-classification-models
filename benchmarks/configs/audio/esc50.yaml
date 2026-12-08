@@ -1,0 +1,93 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: audio/esc50
+protocol: full
+dataset:
+  hf_id: ashraq/esc50
+  revision: e3e2a63ffff66b9a9735524551e3818e96af03ee
+  gated: false
+  split:
+    kind: cv_folds
+    fold_column: fold
+    folds: 5
+  split_map:
+    train: train
+  license: CC BY-NC 3.0 (karolpiczak/ESC-50 README 'License', verified); ESC-10 subset is CC BY
+  license_class: non_commercial
+  benchmark_only: true
+  config_name: default
+  columns:
+    input: audio
+    label: target
+task:
+  type: classification
+  primary_metric: accuracy
+  secondary_metrics: [macro_f1]
+encoders: [clap-htsat, wav2vec2-base]
+pending_encoders: [wav2vec2-base]
+sweep:
+  families: [logreg, linear_svc, svc, knn, ridge, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: MS-CLAP frozen features (CLAP S)
+  metric: accuracy
+  value: 0.931
+  verified: true
+  source: arXiv 2206.04769 (MS-CLAP) Table 6
+  notes: supervised head on frozen CLAP audio features; 0.9310 in table
+- name: MS-CLAP fine-tuned (CLAP F)
+  metric: accuracy
+  value: 0.967
+  verified: true
+  source: arXiv 2206.04769 Table 6
+  notes: fine-tuned
+- name: LAION-CLAP zero-shot
+  metric: accuracy
+  value: 0.891
+  verified: true
+  source: arXiv 2211.06687 (LAION-CLAP) Table 4
+  notes: zero-shot; CLAP+K2C Aug. 91.0
+- name: HTS-AT fine-tuned
+  metric: accuracy
+  value: 0.97
+  verified: true
+  source: arXiv 2202.00874 (HTS-AT) Table 2
+  notes: fine-tuned, 5-fold
+- name: AST-P fine-tuned
+  metric: accuracy
+  value: 0.956
+  verified: true
+  source: arXiv 2104.01778 (AST) Table 7
+  notes: fine-tuned, AudioSet-pretrained
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, logreg, linear_svc, knn]
+  tolerances: default
+report:
+  compare: [accuracy, macro_f1, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  smoke:
+    sampling: stratified
+    seed: 0
+    max_items: 400
+    note: ESC-10 subset (column esc10 == True, 400 clips, CC BY) with official 5-fold CV; whole 773 MB
+      parquet must be downloaded -> nightly
+  nightly:
+    sampling: stratified
+    seed: 0
+    note: whole 2,000-clip set, official 5-fold CV on column fold. The 773 MB parquet download is nightly,
+      not PR CI.
+    max_items: 2000
+  full:
+    sampling: stratified
+    seed: 0
+    note: 2,000 clips, official 5-fold CV on fold. Fixed logreg C=1 every fold; no family selection on the outer folds.
+    max_items: 2000

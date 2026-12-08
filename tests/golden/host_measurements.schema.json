@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/tests/golden/host_measurements.schema.json",
+  "title": "HostMeasurements",
+  "description": "Machine-local timings written beside a golden directory. Not hashed, not uploaded, and not part of golden_manifest.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "measurement_version",
+    "note",
+    "cpu_model",
+    "torch_num_threads",
+    "ort_intra_op_num_threads",
+    "warmup_excluded",
+    "runs",
+    "pytorch_ms_per_image_batch1",
+    "pytorch_ms_per_image_batch32",
+    "ort_ms_per_image_batch1",
+    "ort_ms_per_image_batch32",
+    "generator_ms_per_image"
+  ],
+  "properties": {
+    "measurement_version": {"const": 1},
+    "note": {"type": "string"},
+    "cpu_model": {"type": "string"},
+    "torch_num_threads": {"type": "integer"},
+    "ort_intra_op_num_threads": {"type": "integer"},
+    "warmup_excluded": {"type": "boolean"},
+    "runs": {"type": "integer"},
+    "pytorch_ms_per_image_batch1": {"type": ["number", "null"]},
+    "pytorch_ms_per_image_batch32": {"type": ["number", "null"]},
+    "ort_ms_per_image_batch1": {"type": ["number", "null"]},
+    "ort_ms_per_image_batch32": {"type": ["number", "null"]},
+    "generator_ms_per_image": {"type": "number"}
+  }
+}

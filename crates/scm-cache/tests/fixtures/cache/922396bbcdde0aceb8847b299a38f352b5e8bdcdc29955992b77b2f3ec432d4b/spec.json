@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "name": "b1a-cache",
+  "modality": "text",
+  "model_id": "scm/b1a-cache",
+  "revision": "b1a",
+  "pooling": "mean",
+  "dim": 2,
+  "dtype": "float32",
+  "backends": [
+    "transformers"
+  ],
+  "license": "apache-2.0",
+  "gated": false
+}

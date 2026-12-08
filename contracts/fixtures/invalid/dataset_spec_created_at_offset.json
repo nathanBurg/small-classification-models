@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "name": "pets",
+  "version": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "task": {
+    "type": "classification",
+    "target": "label",
+    "classes": ["cat", "dog"],
+    "primary_metric": "accuracy"
+  },
+  "modalities": {
+    "image": "image"
+  },
+  "source": {
+    "kind": "folder",
+    "uri": "file://datasets/pets",
+    "license": "apache-2.0"
+  },
+  "created_at": "2026-01-15T12:00:00+02:00"
+}

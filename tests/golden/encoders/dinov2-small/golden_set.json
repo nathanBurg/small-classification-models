@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "encoder": "dinov2-small",
+  "encoder_fingerprint": "d848696b6344ec278a7d1309e7cdbcc84c6b0cb6e7791de2596f323c733c5c67",
+  "items": [
+    {
+      "item_id": "edge-extreme.png",
+      "content_sha256": "b8058deb4fdc7407dc30cb1aa298b6df975d2ef2809b01944f6fd453e84c9dc1",
+      "raw_input_path": "raw/edge-extreme.png",
+      "preprocessed_tensors_path": "tensors/edge-extreme.safetensors",
+      "reference_embedding_path": "embeddings/edge-extreme.safetensors"
+    },
+    {
+      "item_id": "edge-gray.png",
+      "content_sha256": "d0fe9034eb5611a425ef8a6c66264b55a9464b1278afc58a9a35e10161bad674",
+      "raw_input_path": "raw/edge-gray.png",
+      "preprocessed_tensors_path": "tensors/edge-gray.safetensors",
+      "reference_embedding_path": "embeddings/edge-gray.safetensors"
+    },
+    {
+      "item_id": "edge-large.jpg",
+      "content_sha256": "c9a4ca103a77db0e72c2488fa5b105898f6c6aae8fd8c5e4c1c5e6741dc876bf",
+      "raw_input_path": "raw/edge-large.jpg",
+      "preprocessed_tensors_path": "tensors/edge-large.safetensors",
+      "reference_embedding_path": "embeddings/edge-large.safetensors"
+    },
+    {
+      "item_id": "edge-palette.png",
+      "content_sha256": "13ae908cc51b056ce228b4d208da3a2b1b3630d68d1eb299f2ad213878b4520d",
+      "raw_input_path": "raw/edge-palette.png",
+      "preprocessed_tensors_path": "tensors/edge-palette.safetensors",
+      "reference_embedding_path": "embeddings/edge-palette.safetensors"
+    },
+    {
+      "item_id": "edge-rgba.png",
+      "content_sha256": "eaa8f2ebe892944afa00d93ba9f1643d4c8766eee7d3ed04c973326479cb6cda",
+      "raw_input_path": "raw/edge-rgba.png",
+      "preprocessed_tensors_path": "tensors/edge-rgba.safetensors",
+      "reference_embedding_path": "embeddings/edge-rgba.safetensors"
+    },
+    {
+      "item_id": "edge-tiny.png",
+      "content_sha256": "55c9e5155d7d98a486b5848ce7281a6d227864955edca0cd102ed5acf67c09a5",
+      "raw_input_path": "raw/edge-tiny.png",
+      "preprocessed_tensors_path": "tensors/edge-tiny.safetensors",
+      "reference_embedding_path": "embeddings/edge-tiny.safetensors"
+    }
+  ],
+  "created_at": "2026-10-19T00:00:00Z",
+  "parity_thresholds": {
+    "tensor_cosine_min": 0.9999,
+    "end_to_end_cosine_min": 0.999,
+    "end_to_end_cosine_hard_fail": 0.995
+  }
+}

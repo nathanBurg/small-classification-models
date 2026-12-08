@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "metrics": {
+    "accuracy": 1.0
+  },
+  "confusion_matrix": {
+    "labels": [
+      "a"
+    ],
+    "counts": [
+      [
+        0
+      ]
+    ],
+    "normalized_true": [
+      [
+        0.0
+      ]
+    ],
+    "normalized_pred": [
+      [
+        0.0
+      ]
+    ],
+    "normalized_all": [
+      [
+        0.0
+      ]
+    ]
+  },
+  "per_class": {
+    "a": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 0
+    }
+  }
+}

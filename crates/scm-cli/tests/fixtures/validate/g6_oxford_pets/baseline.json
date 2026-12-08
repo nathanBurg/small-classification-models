@@ -1,0 +1,3 @@
+{"config_id":"reference/g6_oxford_pets_standin","task":"classification","primary_metric":"accuracy",
+ "best_family":"svc","families":{"svc":0.9,"rf":0.8},
+ "tolerance":0.005,"spread_families":{"rf":{"range":[0.77,0.83],"tolerance":0.06}}}

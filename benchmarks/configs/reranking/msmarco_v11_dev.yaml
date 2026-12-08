@@ -1,0 +1,65 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: reranking/msmarco_v11_dev
+protocol: full
+dataset:
+  hf_id: microsoft/ms_marco
+  revision: a47ee7aae8d7d466ba15f9f0bfac3b3681087b3a
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    test: validation
+  license: 'MS MARCO terms: non-commercial research only (microsoft.github.io/msmarco; not re-fetched)'
+  license_class: non_commercial
+  benchmark_only: true
+  config_name: v1.1
+  columns:
+    input: [query, passages.passage_text]
+    label: passages.is_selected
+  notes: 'Research status: verified_low_comparability. Low comparability: published numbers use the 8.8M-passage
+    collection; v1.1 QA format gives ~10 candidates/query. Keep for latency/''replace-LLM-reranker'' demos.'
+task:
+  type: reranking
+  primary_metric: mrr@10
+  secondary_metrics: [ndcg@10, map]
+encoders: [minilm-l6, e5-small-v2, bge-small-en-v1.5]
+pending_encoders: [bge-small-en-v1.5]
+sweep:
+  families: [ridge, lightgbm_lambdarank, logreg]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: cross-encoder/ms-marco-MiniLM-L6-v2
+  metric: mrr@10
+  value: 0.3901
+  verified: true
+  source: HF model card cross-encoder/ms-marco-MiniLM-L6-v2 (rev 233902d2…), MS MARCO passage dev
+  notes: full-collection passage reranking; different task setup (v1 passage ranking dev), NOT the v1.1
+    QA 10-passage setting
+- name: BM25
+  metric: ndcg@10
+  value: 0.228
+  verified: true
+  source: arXiv 2104.08663 Table 2 (MS MARCO)
+  notes: lexical; BEIR MS MARCO dev setting
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge]
+  tolerances: default
+report:
+  compare: [mrr@10, ndcg@10, map, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  full:
+    sampling: random
+    seed: 0
+    note: 5,000-query subset of v1.1 validation (10,047) for test; train subsample 50,000 queries; each
+      query has ~10 candidate passages with is_selected labels

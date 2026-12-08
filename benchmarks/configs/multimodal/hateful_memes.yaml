@@ -1,0 +1,97 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: multimodal/hateful_memes
+protocol: full
+dataset:
+  hf_id: mteb/MMSoc_HatefulMemes
+  revision: 852290806bbf9d660f5c04c246f81ce38bfc1d48
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    validation: validation
+    test: test
+  license: Facebook/Meta Hateful Memes dataset license agreement (research use, click-through, redistribution
+    restricted) — Hugging Face mirrors are unofficial redistributions
+  license_class: restricted
+  benchmark_only: true
+  config_name: default
+  columns:
+    input: [image, text]
+    label: label
+  notes: 'For research use only. Keep this dataset out of CI and do not publish models trained on it.
+    The neuralcatcher/hateful_memes dataset (jsonl+png, 9.7k files) is another mirror.'
+task:
+  type: classification
+  primary_metric: roc_auc
+  secondary_metrics: [accuracy, macro_f1]
+encoders: [siglip2-base, dinov2-small+minilm-l6]
+pending_encoders: [dinov2-small+minilm-l6]
+sweep:
+  families: [logreg, linear_svc, svc, knn, ridge, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: Visual BERT COCO (multimodal pretraining)
+  metric: roc_auc
+  value: 0.7544
+  verified: true
+  source: arXiv 2005.04790 (Kiela et al.) Table 1, test AUROC
+  notes: fine-tuned
+- name: Late Fusion (unimodal pretraining)
+  metric: roc_auc
+  value: 0.693
+  verified: true
+  source: arXiv 2005.04790 Table 1
+  notes: fine-tuned
+- name: Text BERT
+  metric: roc_auc
+  value: 0.69
+  verified: true
+  source: arXiv 2005.04790 Table 1
+  notes: fine-tuned
+- name: Human
+  metric: accuracy
+  value: 0.847
+  verified: true
+  source: arXiv 2005.04790 Table 1
+  notes: human
+- name: CLIP ViT-B/16 linear probe (dev)
+  metric: roc_auc
+  value: 0.703
+  verified: true
+  source: arXiv 2103.00020 (CLIP) Table 10 (HatefulMemes)
+  notes: frozen image features only
+- name: CLIP ViT-B/16 zero-shot (dev)
+  metric: roc_auc
+  value: 0.617
+  verified: true
+  source: arXiv 2103.00020 (CLIP) Table 11
+  notes: zero-shot
+- name: Fine-tune SOTA (as of CLIP paper)
+  metric: roc_auc
+  value: 0.78
+  verified: true
+  source: arXiv 2103.00020 (CLIP) Table 14
+  notes: fine-tuned
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, logreg, linear_svc, knn]
+  tolerances: default
+report:
+  compare: [roc_auc, accuracy, macro_f1, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes,
+    head_bytes]
+tiers:
+  full:
+    sampling: stratified
+    seed: 0
+    note: 8,500 train / 500 dev_seen / 1,000 test_seen (parquet with embedded images)
+    max_items: 10000

@@ -1,0 +1,321 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/encoders.json",
+  "title": "EncoderRegistry",
+  "description": "Registry of available encoders (schema-validated, additive per E1)",
+  "schema_version": 1,
+  "notes": {
+    "dinov3": "Ungated timm copy; official facebook/dinov3-* pending Meta approval (D29)"
+  },
+  "encoders": [
+    {
+      "schema_version": 1,
+      "name": "dinov2-small",
+      "modality": "image",
+      "model_id": "facebook/dinov2-small",
+      "revision": "ed25f3a31f01632728cabb09d1542f84ab7b0056",
+      "onnx": {
+        "repo": "nathanb1/scm-dinov2-small-onnx",
+        "revision": "7700395003c4e82770ec16df7ebc4f831415f96f",
+        "files": [
+          {
+            "path": "model.onnx",
+            "sha256": "f4d79c07521a0dced39f6135b00062a8aafab1d430caa9aa88c7feedf80858c9",
+            "size": 86713391
+          }
+        ]
+      },
+      "pooling": "pooler",
+      "dim": 384,
+      "resolution": 224,
+      "dtype": "float32",
+      "preprocess": {
+        "kind": "image",
+        "resize": "256",
+        "crop": "224",
+        "interp": "bicubic",
+        "mean": ["0.485", "0.456", "0.406"],
+        "std": ["0.229", "0.224", "0.225"]
+      },
+      "backends": ["transformers", "ort"],
+      "license": "apache-2.0",
+      "gated": false
+    },
+    {
+      "schema_version": 1,
+      "name": "dinov2-small-reg",
+      "modality": "image",
+      "model_id": "facebook/dinov2-with-registers-small",
+      "revision": "0d9846e56b43a21fa46d7f3f5070f0506a5795a9",
+      "onnx": {
+        "repo": "nathanb1/scm-dinov2-small-reg-onnx",
+        "revision": "53f51fed7b1472da2d097110483c0964ad7770b3",
+        "files": [
+          {
+            "path": "model.onnx",
+            "sha256": "b179b1f6e46811fe2f5b3d415288f34b17e09530f9765f118688797fcc9ee620",
+            "size": 86723595
+          }
+        ]
+      },
+      "pooling": "pooler",
+      "dim": 384,
+      "resolution": 224,
+      "dtype": "float32",
+      "preprocess": {
+        "kind": "image",
+        "resize": "256",
+        "crop": "224",
+        "interp": "bicubic",
+        "mean": ["0.485", "0.456", "0.406"],
+        "std": ["0.229", "0.224", "0.225"]
+      },
+      "backends": ["transformers"],
+      "license": "apache-2.0",
+      "gated": false,
+      "extra": {
+        "n_register_tokens": 4
+      }
+    },
+    {
+      "schema_version": 1,
+      "name": "dinov2-base",
+      "modality": "image",
+      "model_id": "facebook/dinov2-base",
+      "revision": "f9e44c814b77203eaa57a6bdbbd535f21ede1415",
+      "onnx": {
+        "repo": "nathanb1/scm-dinov2-base-onnx",
+        "revision": "abf4234b6a2e7c46335d75aad303edd11d76fce4",
+        "files": [
+          {
+            "path": "model.onnx",
+            "sha256": "3aef9235683ae574d1f80237fb806b16f9445c7a3a724fe3461b040ea9dca0df",
+            "size": 343098000
+          }
+        ]
+      },
+      "pooling": "pooler",
+      "dim": 768,
+      "resolution": 224,
+      "dtype": "float32",
+      "preprocess": {
+        "kind": "image",
+        "resize": "256",
+        "crop": "224",
+        "interp": "bicubic",
+        "mean": ["0.485", "0.456", "0.406"],
+        "std": ["0.229", "0.224", "0.225"]
+      },
+      "backends": ["transformers"],
+      "license": "apache-2.0",
+      "gated": false
+    },
+    {
+      "schema_version": 1,
+      "name": "dinov3-vits16",
+      "modality": "image",
+      "model_id": "timm/vit_small_patch16_dinov3.lvd1689m",
+      "revision": "3bf4720a82ec2066db88137180ff1f83a675cef0",
+      "onnx": {
+        "repo": "nathanb1/scm-dinov3-vits16-onnx",
+        "revision": "eaee2ed6dd41760d71bdc0315cdd5dd4f53c63e6",
+        "outputs": ["last_hidden_state", "pooler_output"],
+        "files": [
+          {
+            "path": "model.onnx",
+            "sha256": "63e7879046c14c480f1400a646c5146897397e646e7981e8ace863296df27464",
+            "size": 88979826
+          },
+          {
+            "path": "LICENSE.md",
+            "sha256": "25d122eb8f5b880fd23c736fb6ea8018ee45c12237e00b8a86d14c653904999e",
+            "size": 7503
+          }
+        ]
+      },
+      "pooling": "pooler",
+      "dim": 384,
+      "resolution": 224,
+      "dtype": "float32",
+      "preprocess": {
+        "kind": "image",
+        "resize": "256",
+        "crop": "224",
+        "interp": "bicubic",
+        "mean": ["0.485", "0.456", "0.406"],
+        "std": ["0.229", "0.224", "0.225"]
+      },
+      "backends": ["timm", "ort"],
+      "license": "dinov3-license",
+      "license_note": "DINOv3 License (Meta, custom non-OSI, last updated 2025-08-19). Distributing the weights or derivatives, including the ONNX export, requires this license text and its terms; no reverse engineering; no use subject to Trade Controls or ITAR, or for military, nuclear, espionage or weapons end uses; research publications must acknowledge DINO; suing Meta over IP ends the license. Users must accept its terms before use.",
+      "gated": false
+    },
+    {
+      "schema_version": 1,
+      "name": "siglip2-base",
+      "modality": "image",
+      "model_id": "google/siglip2-base-patch16-224",
+      "revision": "75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2",
+      "onnx": {
+        "repo": "nathanb1/scm-siglip2-base-onnx",
+        "revision": "587dea7b82984a1e2acf8d53fb33fbef1c010dbc",
+        "outputs": ["pooler_output"],
+        "files": [
+          {
+            "path": "model.onnx",
+            "sha256": "acee2ec820ce4a098871cb7be81b0d9fee5de8ad11b1cc7f865664a8801797b7",
+            "size": 371751750
+          }
+        ]
+      },
+      "pooling": "pooler",
+      "dim": 768,
+      "resolution": 224,
+      "dtype": "float32",
+      "preprocess": {
+        "kind": "image",
+        "resize": "224",
+        "crop": "224",
+        "interp": "bilinear",
+        "mean": ["0.5", "0.5", "0.5"],
+        "std": ["0.5", "0.5", "0.5"]
+      },
+      "backends": ["transformers", "ort"],
+      "license": "apache-2.0",
+      "gated": false
+    },
+    {
+      "schema_version": 1,
+      "name": "minilm-l6",
+      "modality": "text",
+      "model_id": "sentence-transformers/all-MiniLM-L6-v2",
+      "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+      "onnx": {
+        "repo": "nathanb1/scm-minilm-l6-onnx",
+        "revision": "0b47262584b5001c3ef18ee83eb4fcf81d205951",
+        "files": [
+          {
+            "path": "model.onnx",
+            "sha256": "407c3430a5f6d04e4025dca9cfdbe9415dfb3c73633bd8c2c53fa832f98b9e1d",
+            "size": 90366057
+          },
+          {
+            "path": "tokenizer.json",
+            "sha256": "851ca67100d372ca3ae031a6abd168f53489eebfd7d89523f35c5c9b4d372c3c",
+            "size": 711649
+          }
+        ]
+      },
+      "pooling": "mean",
+      "dim": 384,
+      "max_length": 256,
+      "dtype": "float32",
+      "preprocess": {
+        "kind": "text",
+        "max_length": 256
+      },
+      "backends": ["transformers", "ort"],
+      "license": "apache-2.0",
+      "gated": false
+    },
+    {
+      "schema_version": 1,
+      "name": "e5-small-v2",
+      "modality": "text",
+      "model_id": "intfloat/e5-small-v2",
+      "revision": "ffb93f3bd4047442299a41ebb6fa998a38507c52",
+      "onnx": {
+        "repo": "nathanb1/scm-e5-small-v2-onnx",
+        "revision": "7f8b3f5e1eb688e5c2f94b0812a9327614004d8d",
+        "files": [
+          {
+            "path": "model.onnx",
+            "sha256": "f3eb530cd3e814cd0f4a6fb5ea62e5411488fa11cb1c1e71d480358417826af5",
+            "size": 133044886
+          },
+          {
+            "path": "tokenizer.json",
+            "sha256": "91f1def9b9391fdabe028cd3f3fcc4efd34e5d1f08c3bf2de513ebb5911a1854",
+            "size": 711649
+          }
+        ]
+      },
+      "pooling": "mean",
+      "dim": 384,
+      "max_length": 512,
+      "dtype": "float32",
+      "preprocess": {
+        "kind": "text",
+        "max_length": 512,
+        "prefix": "query: "
+      },
+      "backends": ["transformers", "ort"],
+      "license": "mit",
+      "gated": false,
+      "extra": {
+        "passage_prefix": "passage: "
+      }
+    },
+    {
+      "schema_version": 1,
+      "name": "clap-htsat",
+      "modality": "audio",
+      "model_id": "laion/clap-htsat-unfused",
+      "revision": "8fa0f1c6d0433df6e97c127f64b2a1d6c0dcda8a",
+      "onnx": {
+        "repo": "nathanb1/scm-clap-htsat-onnx",
+        "revision": "abe9b0d8a80adf57664f54dae046d86536e0fe40",
+        "outputs": ["audio_embeds"],
+        "files": [
+          {
+            "path": "model.onnx",
+            "sha256": "da933d169009c6cb54e0e6d011c279a9a5b60322dd10f391e85df636f7f16619",
+            "size": 116416429
+          }
+        ]
+      },
+      "pooling": "mean",
+      "dim": 512,
+      "dtype": "float32",
+      "preprocess": {
+        "kind": "audio",
+        "sample_rate": 48000,
+        "mono": true,
+        "max_seconds": 10.0
+      },
+      "backends": ["transformers", "ort"],
+      "license": "apache-2.0",
+      "gated": false
+    },
+    {
+      "schema_version": 1,
+      "name": "tabular-passthrough",
+      "modality": "tabular",
+      "model_id": "scm/tabular-passthrough",
+      "revision": "0123456789abcdef0123456789abcdef01234567",
+      "pooling": "mean",
+      "dim": 32,
+      "dtype": "float32",
+      "preprocess": {
+        "kind": "tabular",
+        "normalize": true
+      },
+      "backends": ["transformers"],
+      "license": "apache-2.0",
+      "gated": false
+    },
+    {
+      "schema_version": 1,
+      "name": "fusion",
+      "modality": "multimodal",
+      "model_id": "scm/fusion",
+      "revision": "fedcba9876543210fedcba9876543210fedcba98",
+      "pooling": "mean",
+      "dim": 32,
+      "dtype": "float32",
+      "backends": ["transformers"],
+      "license": "apache-2.0",
+      "gated": false
+    }
+  ]
+}

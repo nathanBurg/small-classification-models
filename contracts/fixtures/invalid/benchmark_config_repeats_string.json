@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "id": "image/example",
+  "protocol": "full",
+  "dataset": {
+    "hf_id": "example/images",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "config_name": "default",
+    "gated": false,
+    "split": {
+      "kind": "cv_folds",
+      "fold_column": "fold",
+      "folds": 5
+    },
+    "split_map": {
+      "train": "train",
+      "test": "test"
+    },
+    "columns": {
+      "input": "image",
+      "label": "label",
+      "extra_role": [
+        "path",
+        "caption"
+      ]
+    },
+    "license": "apache-2.0",
+    "license_class": "permissive",
+    "benchmark_only": false,
+    "checksums": {
+      "train.parquet": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  },
+  "task": {
+    "type": "classification",
+    "primary_metric": "accuracy",
+    "secondary_metrics": [
+      "macro_f1"
+    ]
+  },
+  "encoders": [
+    "dinov2-small"
+  ],
+  "sweep": {
+    "families": [
+      "logreg"
+    ],
+    "budget": {
+      "max_trials": 10
+    },
+    "seed": 9007199254740991
+  },
+  "hardware": {
+    "embed": "box-8vcpu-x86_64",
+    "latency": "box-8vcpu-x86_64",
+    "threads": [
+      1,
+      8
+    ]
+  },
+  "baselines": [
+    {
+      "name": "cited probe",
+      "metric": "accuracy",
+      "value": 0.9,
+      "verified": true,
+      "source": "arXiv 0000.00000 Table 1"
+    },
+    {
+      "name": "unpublished",
+      "metric": "accuracy",
+      "value": null,
+      "verified": false,
+      "notes": "UNVERIFIED"
+    }
+  ],
+  "parity": {
+    "reference_backend": "sklearn",
+    "candidate_backend": "rust",
+    "families": [
+      "logreg"
+    ],
+    "tolerances": "default"
+  },
+  "report": {
+    "compare": [
+      "accuracy",
+      "macro_f1",
+      "encoder_ms_p50",
+      "head_ms_p50",
+      "end_to_end_ms_p50",
+      "artifact_bytes",
+      "head_bytes"
+    ]
+  },
+  "tiers": {
+    "smoke": {
+      "max_items": 100,
+      "sampling": "stratified",
+      "seed": 9007199254740991
+    }
+  },
+  "fewshot": {
+    "k": [
+      1,
+      5
+    ],
+    "seeds": [
+      9007199254740991
+    ]
+  },
+  "g6": {
+    "prediction": [
+      "predict",
+      "argmax_proba"
+    ],
+    "headline": "predict",
+    "seeds": [
+      9007199254740991
+    ],
+    "size": {
+      "bytes_per_kb": 1000,
+      "bytes_per_kib": 1024,
+      "head_bytes_kb": 255000,
+      "head_bytes_kib": 261120,
+      "artifact_bytes": 255000
+    },
+    "train_per_class": 8,
+    "test_per_class": 8,
+    "repeats": "5"
+  }
+}

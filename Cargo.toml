@@ -1,0 +1,79 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/scm-core",
+    "crates/scm-data",
+    "crates/scm-embed",
+    "crates/scm-cache",
+    "crates/scm-encoders",
+    "crates/scm-models",
+    "crates/scm-eval",
+    "crates/scm-sweep",
+    "crates/scm-sweep/metal",
+    "crates/scm-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+authors = ["Nathan Burg"]
+license = "Apache-2.0"
+repository = "https://github.com/nathanBurg/small-classification-models"
+homepage = "https://github.com/nathanBurg/small-classification-models"
+
+[workspace.dependencies]
+# Core dependencies
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+
+# CLI
+clap = { version = "4.5", features = ["derive", "env"] }
+
+# PyO3 for Python bindings
+pyo3 = { version = "0.30", features = ["abi3-py310", "extension-module"] }
+
+# Tensor operations
+ndarray = "0.16"
+numpy = "0.30"
+safetensors = "0.4"
+
+# Hashing (for fingerprints/cache keys)
+sha2 = "0.10"
+hex = "0.4"
+
+# JSON Canonicalization (RFC 8785)
+json-canon = "0.1"
+
+# Unicode normalization
+unicode-normalization = "0.1"
+
+# Parquet for training and raw tabular inputs, without Arrow. Pure-Rust codecs only:
+# zstd needs a C toolchain (breaks the windows-gnu cross-check).
+parquet = { version = "=59.3.2", default-features = false, features = ["snap", "lz4", "brotli", "flate2-rust_backend"] }
+
+# Batched head sweep. CPU kernels only; the macOS `metal` feature is opt-in.
+# 0.9.1 is the newest candle-core that builds on this workspace's Rust 1.85.
+# 0.9.2 calls `is_multiple_of`, which is unstable before Rust 1.87.
+candle-core = { version = "=0.9.1", default-features = false }
+
+# ONNX Runtime text encoders. rc.10 is the newest ort that builds on Rust 1.85.
+# scm-encoders owns the default `ort` feature and enables the runtime download.
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "ndarray"] }
+tokenizers = { version = "0.21.4", default-features = false, features = ["fancy-regex"] }
+
+# Workspace crate dependencies
+scm-core = { path = "crates/scm-core" }
+scm-data = { path = "crates/scm-data" }
+scm-embed = { path = "crates/scm-embed" }
+scm-cache = { path = "crates/scm-cache" }
+scm-encoders = { path = "crates/scm-encoders", default-features = false }
+scm-models = { path = "crates/scm-models" }
+scm-eval = { path = "crates/scm-eval" }
+scm-sweep = { path = "crates/scm-sweep" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

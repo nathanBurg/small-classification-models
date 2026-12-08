@@ -1,0 +1,29 @@
+# Suite manifest validated by contracts/schemas/benchmark_suite.json.
+schema_version: 1
+suite: smoke
+description: PR CI suite. Ungated and CPU-sized. Restricted and gated datasets are excluded. Emotion is
+  research-only and benchmark-only; aggregate CI runs may include it, and models trained on it are never
+  Hub-published.
+members:
+- id: image/cifar10
+  tier: smoke
+- id: image/eurosat
+  tier: smoke
+- id: image/oxford_pets
+  tier: smoke
+- id: text/banking77
+  tier: smoke
+- id: text/emotion
+  tier: smoke
+- id: text/sst2
+  tier: smoke
+- id: regression/stsb
+  tier: smoke
+- id: regression/california_housing
+  tier: smoke
+- id: tabular/adult
+  tier: smoke
+- id: reranking/stackoverflowdup
+  tier: smoke
+- id: reranking/scifact
+  tier: smoke

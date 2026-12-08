@@ -1,0 +1,11 @@
+{
+  "schema_version": true,
+  "suite": "smoke",
+  "description": "Example suite manifest.",
+  "members": [
+    {
+      "id": "image/example",
+      "tier": "smoke"
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+{"schema_version":1,"name":"tabular-passthrough","modality":"tabular","model_id":"scm/tabular-passthrough","revision":"0123456789abcdef0123456789abcdef01234567","pooling":"mean","dim":1,"dtype":"float32","preprocess":{"kind":"tabular","normalize":true},"backends":["transformers"],"license":"apache-2.0","gated":false}

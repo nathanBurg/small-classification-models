@@ -1,0 +1,70 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: reranking/scidocs_rr
+protocol: full
+dataset:
+  hf_id: mteb/scidocs-reranking
+  revision: d3c5e1fc0b855ab6097bf1cda04dd73947d7caab
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: validation
+    test: test
+  license: SciDocs (Cohan et al. 2020) — not re-checked
+  license_class: unknown
+  benchmark_only: true
+  config_name: default
+  columns:
+    input: [query, positive, negative]
+    label: (positive/negative lists)
+task:
+  type: reranking
+  primary_metric: map
+  secondary_metrics: [mrr, ndcg@10, mrr@10]
+encoders: [minilm-l6, e5-small-v2, bge-small-en-v1.5]
+pending_encoders: [bge-small-en-v1.5]
+sweep:
+  families: [ridge, lightgbm_lambdarank, logreg]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: all-MiniLM-L6-v2 (MTEB reranking zero-shot cosine MAP)
+  metric: map
+  value: 0.8712
+  verified: true
+  source: MTEB results repo github.com/embeddings-benchmark/results results/sentence-transformers__all-MiniLM-L6-v2/8b3219a92973c328a8e22fadcfa821b5dc75636a/SciDocsRR.json
+    (mteb 1.12.75)
+  notes: MTEB reranking zero-shot cosine MAP
+- name: e5-small-v2 (MTEB reranking zero-shot cosine MAP)
+  metric: map
+  value: 0.7916
+  verified: true
+  source: https://github.com/embeddings-benchmark/results/blob/6dc609bacf737ea0ddb3799008116f775df12eda/results/intfloat__e5-small-v2/external/SciDocsRR.json
+  notes: MTEB reranking zero-shot cosine MAP
+- name: bge-small-en-v1.5 (MTEB reranking zero-shot cosine MAP)
+  metric: map
+  value: 0.8594
+  verified: true
+  source: https://github.com/embeddings-benchmark/results/blob/6dc609bacf737ea0ddb3799008116f775df12eda/results/BAAI__bge-small-en-v1.5/external/SciDocsRR.json
+  notes: MTEB reranking zero-shot cosine MAP
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge]
+  tolerances: default
+report:
+  compare: [map, mrr, ndcg@10, mrr@10, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes,
+    head_bytes]
+tiers:
+  full:
+    sampling: random
+    seed: 0
+    note: 3,981 val queries (used as LTR train) / 3,978 test queries; jsonl.gz
+    max_items: 7959

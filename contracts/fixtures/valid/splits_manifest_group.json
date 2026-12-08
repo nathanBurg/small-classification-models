@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "dataset_version": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "splits": {
+    "holdout": {
+      "kind": "holdout",
+      "source": "generated",
+      "strategy": "stratified_group",
+      "test_fraction": "0.25",
+      "seed": 7,
+      "group_column": "group_id"
+    },
+    "group-cv": {
+      "kind": "kfold",
+      "k": 3,
+      "strategy": "group",
+      "seed": 7,
+      "group_column": "group_id",
+      "pool": "holdout.train"
+    }
+  }
+}

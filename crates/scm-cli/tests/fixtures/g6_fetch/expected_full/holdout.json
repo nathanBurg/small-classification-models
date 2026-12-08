@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "dataset": "oxford-iiit-pet",
+  "hf_id": "timm/oxford-iiit-pet",
+  "revision": "089695c834a7deb60505b7cc506672db1c31a6aa",
+  "license": "cc-by-sa-4.0",
+  "split_kind": "official",
+  "selection": "official",
+  "n_classes": 37,
+  "items": [
+    {
+      "item_id": "abyssinian/café.png",
+      "split": "train",
+      "label": "abyssinian"
+    },
+    {
+      "item_id": "abyssinian/cat.jpg",
+      "split": "train",
+      "label": "abyssinian"
+    },
+    {
+      "item_id": "abyssinian/cat3.png",
+      "split": "train",
+      "label": "abyssinian"
+    },
+    {
+      "item_id": "abyssinian/cat4.png",
+      "split": "test",
+      "label": "abyssinian"
+    },
+    {
+      "item_id": "american_bulldog/dog.png",
+      "split": "train",
+      "label": "american_bulldog"
+    },
+    {
+      "item_id": "american_pit_bull_terrier/terrier.png",
+      "split": "test",
+      "label": "american_pit_bull_terrier"
+    }
+  ]
+}

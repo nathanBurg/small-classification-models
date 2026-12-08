@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "S5 golden dataset version for multimodal combined content_sha256. dataset_version.json is frozen and is not modified by this file.",
+  "test_cases": [
+    {
+      "name": "image-and-text",
+      "description": "content_sha256 is fingerprint of the modality-to-digest map. Dataset version hashes that combined digest.",
+      "pairs": [
+        {
+          "item_id": "pair-a",
+          "label": "cat",
+          "image_hex": "89504e470d0a1a0a",
+          "text": "meow",
+          "modalities": {
+            "image": "4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6",
+            "text": "404cdd7bc109c432f8cc2443b45bcfe95980f5107215c645236e577929ac3e52"
+          },
+          "content_sha256": "c5125921d78d0f8540169206a05e506893a47ef57a62ecb9eac60eb39b41e675"
+        },
+        {
+          "item_id": "pair-b",
+          "label": "dog",
+          "image_hex": "89504e470d0a1a0a776f6f66",
+          "text": "woof",
+          "modalities": {
+            "image": "aafa2cf437ec7492f5c27e940d1e79cbcf0fe66434c40cef5ef2166f058d1a6c",
+            "text": "1811bdd29f2cfe95e6e23402e2390fa1012708fc52ef8b8a29ee540b1c481534"
+          },
+          "content_sha256": "e1adcf89c6ad529c62f71cb6d41fa824793b4dcee0ecf52fe908d5f02d8403b9"
+        }
+      ],
+      "items": [
+        {
+          "item_id": "pair-a",
+          "content_sha256": "c5125921d78d0f8540169206a05e506893a47ef57a62ecb9eac60eb39b41e675",
+          "label": "cat"
+        },
+        {
+          "item_id": "pair-b",
+          "content_sha256": "e1adcf89c6ad529c62f71cb6d41fa824793b4dcee0ecf52fe908d5f02d8403b9",
+          "label": "dog"
+        }
+      ],
+      "sorted_items": [
+        {
+          "item_id": "pair-a",
+          "content_sha256": "c5125921d78d0f8540169206a05e506893a47ef57a62ecb9eac60eb39b41e675",
+          "label": "cat"
+        },
+        {
+          "item_id": "pair-b",
+          "content_sha256": "e1adcf89c6ad529c62f71cb6d41fa824793b4dcee0ecf52fe908d5f02d8403b9",
+          "label": "dog"
+        }
+      ],
+      "canonical_json": "[{\"content_sha256\":\"c5125921d78d0f8540169206a05e506893a47ef57a62ecb9eac60eb39b41e675\",\"item_id\":\"pair-a\",\"label\":\"cat\"},{\"content_sha256\":\"e1adcf89c6ad529c62f71cb6d41fa824793b4dcee0ecf52fe908d5f02d8403b9\",\"item_id\":\"pair-b\",\"label\":\"dog\"}]",
+      "expected_version": "sha256:c71425cb19cb9628bfc4b180cd4d8e3ffde99f015c02d90ac68ed249f6984ae6"
+    }
+  ],
+  "notes": [
+    "S5 supplement. contracts/fixtures/fingerprint/dataset_version.json is frozen.",
+    "Image digests are SHA-256 of the bytes in image_hex. Text digests are SHA-256 of UTF-8 NFC text.",
+    "content_sha256 is fingerprint of the {modality: digest} map.",
+    "Dataset version hashes {item_id, content_sha256, label} only."
+  ]
+}

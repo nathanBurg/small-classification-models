@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "classification",
+  "version": "sha256:0f632f279e4ffcc4f39f3b82bbd01a79c4ace77906fd15f61fb39e85d0889210",
+  "task": {
+    "type": "classification",
+    "target": "label",
+    "classes": [
+      "cat",
+      "dog"
+    ]
+  },
+  "modalities": {
+    "text": "text"
+  },
+  "created_at": "2026-01-01T00:00:00Z"
+}

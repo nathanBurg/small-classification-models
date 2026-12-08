@@ -1,0 +1,73 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: tabular/grinsztajn_classification
+protocol: full
+dataset:
+  hf_id: inria-soda/tabular-benchmark
+  revision: 8d0ff9103525b7e3579b180230fddb3186258301
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+  license: Derived from OpenML datasets with per-dataset licenses; HF card declares none -> per-subset
+    check needed
+  license_class: unknown
+  benchmark_only: true
+  columns:
+    input: '*'
+    label: (last column per config)
+  notes: 'Format: CSV per config (59 configs). Single ''train'' split per config; we materialize splits
+    with a recorded seed. OpenML-CC18 is deferred. It isn''t hosted on Hugging Face,
+    so it doesn''t fit the HF-pinned resolver (pinned revision + sha256). Grinsztajn
+    (inria-soda/tabular-benchmark) and Adult cover tabular classification meanwhile.'
+  config_names: [clf_num_MagicTelescope, clf_num_electricity, clf_num_house_16H, clf_num_heloc]
+task:
+  type: classification
+  primary_metric: accuracy
+encoders: [tabular-passthrough]
+pending_encoders: [tabular-passthrough]
+sweep:
+  families: [logreg, ridge, knn, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: XGBoost / RF / FT-T per-dataset
+  metric: accuracy
+  value: null
+  verified: false
+  source: 'UNVERIFIED: arXiv 2207.08815 reports normalized scores in figures only; raw per-dataset results
+    are not in the paper text or the GitHub repo tree'
+  notes: UNVERIFIED — value intentionally null
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, logreg, knn]
+  tolerances: default
+report:
+  compare: [accuracy, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  smoke:
+    sampling: stratified
+    seed: 0
+    max_items: 5000
+    note: 'clf_num_MagicTelescope (13,376), truncated to 5,000, seed 0'
+  nightly:
+    sampling: stratified
+    seed: 0
+    note: 'clf_num_MagicTelescope 13,376 + clf_num_electricity 38,474 + clf_num_house_16H 13,488 +
+      clf_num_heloc 10,000 = 75,338. Same 10k-train protocol as full (arXiv 2207.08815 §3). Nightly,
+      not PR CI.'
+    max_items: 75338
+  full:
+    sampling: stratified
+    seed: 0
+    note: 'clf_num_MagicTelescope, clf_num_electricity, clf_num_house_16H, clf_num_heloc (75,338 rows).
+      Grinsztajn protocol: train truncated to 10k, rest split val/test (see paper §3).'
+    max_items: 75338

@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "image/example",
+  "protocol": "full",
+  "dataset": {
+    "hf_id": "example/images",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "gated": false,
+    "split": {"kind": "official"},
+    "split_map": {"train": "train", "test": "test"},
+    "license": "apache-2.0",
+    "licensse": "mit",
+    "license_class": "permissive",
+    "benchmark_only": false
+  },
+  "task": {"type": "classification", "primary_metric": "accuracy"},
+  "encoders": ["dinov2-small"],
+  "sweep": {"families": ["logreg"], "budget": {"max_trials": 10}, "seed": 0},
+  "hardware": {"embed": "box-8vcpu-x86_64", "latency": "box-8vcpu-x86_64", "threads": [1, 8]},
+  "baselines": [],
+  "parity": {
+    "reference_backend": "sklearn",
+    "candidate_backend": "rust",
+    "families": ["logreg"],
+    "tolerances": "default"
+  },
+  "report": {
+    "compare": ["accuracy", "encoder_ms_p50", "head_ms_p50", "end_to_end_ms_p50", "artifact_bytes", "head_bytes"]
+  }
+}

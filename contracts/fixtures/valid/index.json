@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "shards": {
+    "part-01ARZ3NDEKTSV4RRFFQ69G5FAV.safetensors": {
+      "count": 2,
+      "size_bytes": 256
+    },
+    "part-01ARZ3NDEKTSV4RRFFQ69G5FB0.safetensors": {
+      "count": 1
+    }
+  }
+}

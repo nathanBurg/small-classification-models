@@ -1,0 +1,75 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: tabular/adult
+protocol: full
+dataset:
+  hf_id: scikit-learn/adult-census-income
+  revision: fbeef6ec0e6fd88a5028b94683144000a6b380d5
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+  license: 'card: cc0-1.0 UCI ML Repository: CC BY 4.0 (not re-fetched); HF card CC0-1.0'
+  license_class: permissive
+  benchmark_only: false
+  config_name: default
+  columns:
+    input: '*'
+    label: income
+  notes: Comparability approximate (different split/size).
+task:
+  type: classification
+  primary_metric: accuracy
+  secondary_metrics: [roc_auc, macro_f1]
+encoders: [tabular-passthrough]
+pending_encoders: [tabular-passthrough]
+sweep:
+  families: [logreg, linear_svc, svc, knn, ridge, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: XGBoost tuned
+  metric: accuracy
+  value: 0.872
+  verified: true
+  source: arXiv 2106.11959 (Gorishniy et al.) Table 4 (AD)
+  notes: their split of all 48,842 rows; Table 4 values are 3-model ensembles
+- name: CatBoost tuned
+  metric: accuracy
+  value: 0.874
+  verified: true
+  source: arXiv 2106.11959 Table 4 (AD)
+  notes: their split
+- name: FT-Transformer tuned
+  metric: accuracy
+  value: 0.86
+  verified: true
+  source: arXiv 2106.11959 Table 4 (AD)
+  notes: their split
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, logreg, linear_svc, knn]
+  tolerances: default
+report:
+  compare: [accuracy, roc_auc, macro_f1, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes,
+    head_bytes]
+tiers:
+  smoke:
+    sampling: stratified
+    seed: 0
+    max_items: 32561
+    note: full 32,561 rows is cheap (tabular passthrough) — stratified 80/20 holdout, seed 0
+  full:
+    sampling: stratified
+    seed: 0
+    note: UCI adult.data only (32,561); official adult.test not in this mirror -> fixed stratified 80/20
+      split seed 0 + 5-fold CV
+    max_items: 32561

@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/schemas/benchmark_suite.json",
+  "title": "BenchmarkSuite",
+  "description": "Manifest of benchmark config ids. Members reference BenchmarkConfig.id values.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "suite", "members"],
+  "properties": {
+    "schema_version": {
+      "description": "Strict integer 1. true, \"1\", and 1.0 are rejected, same as benchmark config schema_version.",
+      "type": "integer",
+      "const": 1
+    },
+    "suite": {
+      "type": "string",
+      "enum": ["smoke", "nightly", "full", "mteb"]
+    },
+    "description": {
+      "type": "string"
+    },
+    "members": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/SuiteMember"
+      }
+    },
+    "optional": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/OptionalMember"
+      },
+      "description": "Configs that are kept on disk but are not part of this suite. ImageNet-1k is optional because the HF terms are not accepted."
+    }
+  },
+  "$defs": {
+    "SuiteMember": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "tier"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z_]+/[a-z0-9_]+$"
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["smoke", "nightly", "full"]
+        }
+      }
+    },
+    "OptionalMember": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "reason"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z_]+/[a-z0-9_]+$"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

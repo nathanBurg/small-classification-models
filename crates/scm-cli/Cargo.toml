@@ -1,0 +1,57 @@
+[package]
+name = "scm-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SCM command-line interface"
+
+[features]
+default = ["ort"]
+# Forward explicitly so --no-default-features builds the stub.
+ort = ["scm-encoders/ort"]
+
+[[bin]]
+name = "scm"
+path = "src/main.rs"
+
+[dependencies]
+scm-core.workspace = true
+scm-data.workspace = true
+scm-encoders.workspace = true
+scm-cache.workspace = true
+scm-embed.workspace = true
+scm-models.workspace = true
+scm-eval.workspace = true
+scm-sweep.workspace = true
+base64 = "=0.23.1"
+clap.workspace = true
+ureq = { version = "=3.5.1", default-features = false, features = ["native-tls"] }
+ndarray.workspace = true
+safetensors.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip", "raw_value"] }
+ryu = "=1.0.23"
+# HTTP/1.1 request parsing for `scm serve` (pure Rust, already in the lock via ureq).
+httparse = "=1.10.1"
+sha2.workspace = true
+thiserror.workspace = true
+unicode-normalization.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
+[dev-dependencies]
+parquet.workspace = true
+scm-data.workspace = true
+scm-cache.workspace = true
+scm-core.workspace = true
+scm-sweep = { workspace = true, features = ["test-hooks"] }
+serde_json.workspace = true
+tempfile = "=3.27.0"
+
+[[test]]
+name = "embed_ort"
+required-features = ["ort"]

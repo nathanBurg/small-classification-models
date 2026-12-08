@@ -1,0 +1,206 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/schemas/splits_manifest.json",
+  "title": "SplitsManifest",
+  "description": "Manifest written at splits/splits.json. It binds every splits/*.parquet file to a D4 dataset_version without changing DatasetSpec. Objects are closed. Optional fields are omitted and explicit null is invalid. Split names match ^[a-z0-9][a-z0-9_-]{0,63}$; 'splits' is reserved for this file and 'holdout' for the holdout entry. test_fraction is one canonical decimal string in (0, 1) with no trailing zero. k is an integer from 2 through 2147483647 (Int32 fold column). seed is an integer from 0 through 4294967295 (sklearn random_state). A k-fold whose pool is holdout.train requires a holdout entry. For strategy group or stratified_group, one group_column value (default group_id when the field is omitted) must not appear in more than one fold, and holdout train/test must not share a group_column value (split.group_leak). A manifest that fails this schema is split.manifest_invalid. split.manifest_mismatch is a mismatch between manifest entries and the split file set, including pool holdout.train with no holdout entry. The missing-holdout check takes precedence and reports split.manifest_mismatch even though the document also fails the schema. Other stable codes: split.unsorted, split.duplicate_item, split.unknown_item, split.excluded_item, split.bad_column, split.empty_fold, split.k_mismatch, split.group_leak, split.holdout_conflict, split.bad_split_value, split.stale_dataset_version. Fold and holdout files are Arrow/Parquet, not JSON documents. The Arrow schema must declare item_id, fold, and split non-nullable (nullable=false), not merely store no null values. A fold file is item_id (Utf8, non-nullable) plus fold (Int32, non-nullable). holdout.parquet is item_id (Utf8, non-nullable) plus split (Utf8, non-nullable, train or test). Rows are sorted by item_id, UTF-8 bytewise.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "dataset_version",
+    "splits"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "dataset_version": {
+      "type": "string",
+      "description": "D4 dataset version this manifest was built from. A mismatch with dataset.json is split.stale_dataset_version.",
+      "pattern": "^sha256:[a-f0-9]{64}(?!\\n)$"
+    },
+    "splits": {
+      "type": "object",
+      "minProperties": 1,
+      "description": "Map of split-file stem to the entry that generated splits/<name>.parquet. Keys are closed by propertyNames; values are closed entry objects.",
+      "propertyNames": {
+        "pattern": "^(?!splits$)[a-z0-9][a-z0-9_-]{0,63}(?!\\n)$"
+      },
+      "patternProperties": {
+        "^holdout(?!\\n)$": {
+          "$ref": "#/$defs/HoldoutSplit"
+        },
+        "^(?!holdout$)(?!splits$)[a-z0-9][a-z0-9_-]{0,63}(?!\\n)$": {
+          "$ref": "#/$defs/KFoldSplit"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "not": {
+              "patternProperties": {
+                "^(?!holdout$).*$": {
+                  "anyOf": [
+                    {
+                      "not": {
+                        "required": ["pool"]
+                      }
+                    },
+                    {
+                      "required": ["pool"],
+                      "properties": {
+                        "pool": {
+                          "not": {
+                            "const": "holdout.train"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "then": {
+            "required": ["holdout"],
+            "description": "split.manifest_mismatch: a k-fold pool of holdout.train requires a holdout entry."
+          }
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "HoldoutSplit": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "splits/holdout.parquet. source generated records a seeded fraction. source items_split_column copies items.parquet split, mapping train and val to train and test to test, and must not carry test_fraction.",
+      "required": [
+        "kind",
+        "source"
+      ],
+      "properties": {
+        "kind": {
+          "const": "holdout"
+        },
+        "source": {
+          "enum": [
+            "generated",
+            "items_split_column"
+          ]
+        },
+        "strategy": {
+          "enum": [
+            "random",
+            "stratified",
+            "group",
+            "stratified_group"
+          ]
+        },
+        "test_fraction": {
+          "type": "string",
+          "pattern": "^0\\.[0-9]*[1-9](?!\\n)$",
+          "description": "Canonical decimal string in (0, 1) with no trailing zero. 0.2 is accepted and 0.20 is not. A JSON number is rejected so the fraction survives hashing unchanged."
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "sklearn random_state range, 0 through 2^32-1."
+        },
+        "group_column": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Group column for group and stratified_group. Omit the field to use group_id. Explicit null is invalid."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "source"
+            ],
+            "properties": {
+              "source": {
+                "const": "generated"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "strategy",
+              "test_fraction",
+              "seed"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "source"
+            ],
+            "properties": {
+              "source": {
+                "const": "items_split_column"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "test_fraction": false
+            }
+          }
+        }
+      ]
+    },
+    "KFoldSplit": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "splits/<name>.parquet listing the CV pool only. Folds are 0..k-1, each non-empty, and k is at least 2. pool holdout.train uses the holdout train rows; pool all uses every non-excluded item.",
+      "required": [
+        "kind",
+        "k",
+        "strategy",
+        "seed",
+        "pool"
+      ],
+      "properties": {
+        "kind": {
+          "const": "kfold"
+        },
+        "k": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 2147483647,
+          "description": "Fold count, 2 through 2^31-1, matching the Int32 fold column."
+        },
+        "strategy": {
+          "enum": [
+            "random",
+            "stratified",
+            "group",
+            "stratified_group"
+          ]
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "sklearn random_state range, 0 through 2^32-1."
+        },
+        "group_column": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Group column for group and stratified_group. Omit the field to use group_id. Explicit null is invalid."
+        },
+        "pool": {
+          "enum": [
+            "holdout.train",
+            "all"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,75 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: multimodal/upmc_food101
+protocol: full
+dataset:
+  hf_id: kkim0451/UPMC-Food101
+  revision: a417bd8f3056ff3d49a207eae3956d7fc3abe350
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    test: test
+  license: 'card: apache-2.0 UPMC Food-101 (Wang et al. 2015): web-crawled, no clear license; HF card
+    apache-2.0 (not credible)'
+  license_class: unknown
+  benchmark_only: true
+  columns:
+    input: [image, text]
+    label: label
+  notes: 'Research status: partial. FORMAT RISK (zip, no parquet). Optional in full tier.'
+task:
+  type: classification
+  primary_metric: accuracy
+  secondary_metrics: [macro_f1]
+encoders: [siglip2-base, dinov2-small+minilm-l6]
+pending_encoders: [dinov2-small+minilm-l6]
+sweep:
+  families: [logreg, linear_svc, svc, knn, ridge, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: MMBT
+  metric: accuracy
+  value: 0.921
+  verified: true
+  source: arXiv 1909.02950 Table 3
+  notes: fine-tuned
+- name: Late Fusion
+  metric: accuracy
+  value: 0.911
+  verified: true
+  source: arXiv 1909.02950 Table 3
+  notes: fine-tuned
+- name: BERT text-only
+  metric: accuracy
+  value: 0.872
+  verified: true
+  source: arXiv 1909.02950 Table 3
+  notes: fine-tuned
+- name: Image-only (ResNet-152)
+  metric: accuracy
+  value: 0.632
+  verified: true
+  source: arXiv 1909.02950 Table 3
+  notes: trained
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, logreg, linear_svc, knn]
+  tolerances: default
+report:
+  compare: [accuracy, macro_f1, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  full:
+    sampling: stratified
+    seed: 0
+    note: single zip (UPMC-Food-101.zip); viewer shows no splits; MMBT used 60,101/5,000/21,695 -> must
+      unpack and verify in Wave 2

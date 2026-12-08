@@ -1,0 +1,32 @@
+[package]
+name = "scm-encoders"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ONNX Runtime text encoders"
+
+[features]
+default = ["ort"]
+# `load-dynamic` is not a second feature: `--all-features` would enable it
+# together with `download-binaries`, and ort then fails to find libonnxruntime.so.
+# On Windows the target-gated dependencies are omitted and the stub is built.
+ort = ["dep:ort", "dep:tokenizers", "ort/download-binaries", "ort/copy-dylibs"]
+
+[dependencies]
+scm-core.workspace = true
+scm-embed.workspace = true
+ndarray.workspace = true
+serde_json.workspace = true
+png = { version = "0.18.1", default-features = false }
+jpeg-decoder = { version = "0.3.2", default-features = false }
+
+[target.'cfg(not(windows))'.dependencies]
+ort = { workspace = true, optional = true }
+tokenizers = { workspace = true, optional = true }
+
+[[test]]
+name = "encode"
+required-features = ["ort"]

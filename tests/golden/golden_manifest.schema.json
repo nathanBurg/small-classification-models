@@ -1,0 +1,250 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/tests/golden/golden_manifest.schema.json",
+  "title": "GoldenManifest",
+  "description": "Non-contract sidecar for an encoder golden set. The fp32 tensor max-abs limit is 1e-4. Content is pinned per file (files[].sha256) plus the Hugging Face revision. Host, thread count, and latency are not in this document.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifest_version",
+    "encoder",
+    "encoder_fingerprint",
+    "created_at",
+    "seed",
+    "item_count",
+    "parity_item_count",
+    "pooler_equals_cls",
+    "files",
+    "poolings",
+    "provenance",
+    "parity",
+    "remote_pins",
+    "local_measurements",
+    "onnx",
+    "generator"
+  ],
+  "properties": {
+    "manifest_version": {"const": 1},
+    "encoder": {"type": "string"},
+    "encoder_fingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "created_at": {"type": "string"},
+    "seed": {"type": "integer"},
+    "item_count": {"type": "integer", "minimum": 1},
+    "parity_item_count": {"type": "integer", "minimum": 1},
+    "pooler_equals_cls": {"type": "boolean"},
+    "files": {
+      "type": "array",
+      "description": "Per-file content pins. Fetch verification compares these sha256 values. The dataset revision pins the tree.",
+      "items": {"$ref": "#/$defs/file"}
+    },
+    "poolings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pooler", "cls", "mean", "gap", "cls+mean", "last4"],
+      "properties": {
+        "pooler": {"$ref": "#/$defs/pooling"},
+        "cls": {"$ref": "#/$defs/pooling"},
+        "mean": {"$ref": "#/$defs/pooling"},
+        "gap": {"$ref": "#/$defs/pooling"},
+        "cls+mean": {"$ref": "#/$defs/pooling"},
+        "last4": {"$ref": "#/$defs/pooling"}
+      }
+    },
+    "provenance": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/provenance"}
+    },
+    "parity": {"$ref": "#/$defs/parity"},
+    "remote_pins": {"$ref": "#/$defs/pins"},
+    "local_measurements": {"$ref": "#/$defs/local"},
+    "onnx": {"$ref": "#/$defs/onnx"},
+    "generator": {"$ref": "#/$defs/generator"}
+  },
+  "$defs": {
+    "sha": {"type": "string", "pattern": "^(TODO|[a-f0-9]{64})$"},
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "kind"],
+      "properties": {
+        "path": {"type": "string"},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "kind": {"enum": ["raw", "tensors", "embeddings"]},
+        "tensors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "dtype", "shape"],
+            "properties": {
+              "name": {"type": "string"},
+              "dtype": {"type": "string"},
+              "shape": {"type": "array", "items": {"type": "integer"}}
+            }
+          }
+        }
+      }
+    },
+    "pooling": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fingerprint", "dim"],
+      "properties": {
+        "fingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "dim": {"type": "integer", "minimum": 1}
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "item_id",
+        "source",
+        "licence",
+        "author",
+        "url",
+        "transformation",
+        "width",
+        "height",
+        "mode",
+        "encoding",
+        "pattern",
+        "seed"
+      ],
+      "properties": {
+        "item_id": {"type": "string"},
+        "source": {"const": "synthetic"},
+        "licence": {"const": "CC0-1.0"},
+        "author": {"type": "string"},
+        "url": {"type": ["string", "null"]},
+        "transformation": {"type": "string"},
+        "width": {"type": "integer"},
+        "height": {"type": "integer"},
+        "mode": {"type": "string"},
+        "encoding": {"type": "string"},
+        "pattern": {"type": "string"},
+        "seed": {"type": "integer"}
+      }
+    },
+    "metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min_cosine", "max_abs"],
+      "properties": {
+        "min_cosine": {"type": ["number", "null"]},
+        "max_abs": {"type": ["number", "null"]}
+      }
+    },
+    "parity": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Tensor max-abs limit is 1e-4.",
+      "required": [
+        "max_abs_limit",
+        "max_abs_limit_source",
+        "tensor_cosine_min",
+        "end_to_end_cosine_min",
+        "end_to_end_cosine_hard_fail",
+        "onnx_vs_pytorch",
+        "end_to_end"
+      ],
+      "properties": {
+        "max_abs_limit": {"const": 0.0001},
+        "max_abs_limit_source": {"type": "string"},
+        "tensor_cosine_min": {"const": 0.9999},
+        "end_to_end_cosine_min": {"const": 0.999},
+        "end_to_end_cosine_hard_fail": {"const": 0.995},
+        "onnx_vs_pytorch": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["pooler", "cls", "mean", "gap", "cls+mean", "last4"],
+          "properties": {
+            "pooler": {"$ref": "#/$defs/metric"},
+            "cls": {"$ref": "#/$defs/metric"},
+            "mean": {"$ref": "#/$defs/metric"},
+            "gap": {"$ref": "#/$defs/metric"},
+            "cls+mean": {"$ref": "#/$defs/metric"},
+            "last4": {"$ref": "#/$defs/metric"}
+          }
+        },
+        "end_to_end": {"$ref": "#/$defs/metric"}
+      }
+    },
+    "pins": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dataset_repo",
+        "dataset_repo_type",
+        "dataset_private",
+        "dataset_path",
+        "dataset_revision",
+        "onnx_repo",
+        "onnx_repo_type",
+        "onnx_private",
+        "onnx_path",
+        "onnx_revision",
+        "onnx_sha256"
+      ],
+      "properties": {
+        "dataset_repo": {"const": "nathanb1/scm-golden-sets"},
+        "dataset_repo_type": {"const": "dataset"},
+        "dataset_private": {"const": true},
+        "dataset_path": {"type": "string"},
+        "dataset_revision": {"type": "string"},
+        "onnx_repo": {"const": "nathanb1/scm-onnx"},
+        "onnx_repo_type": {"const": "model"},
+        "onnx_private": {"const": true},
+        "onnx_path": {"type": "string"},
+        "onnx_revision": {"type": "string"},
+        "onnx_sha256": {"$ref": "#/$defs/sha"}
+      }
+    },
+    "local": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["onnx_sha256", "note"],
+      "properties": {
+        "onnx_sha256": {"$ref": "#/$defs/sha"},
+        "note": {"type": "string"}
+      }
+    },
+    "onnxOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "dtype", "shape", "layers"],
+      "properties": {
+        "name": {"type": "string"},
+        "dtype": {"type": "string"},
+        "shape": {"type": "array"},
+        "layers": {"type": "string"}
+      }
+    },
+    "onnx": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["opset", "opset_reason", "input_name", "input_dtype", "input_shape", "outputs"],
+      "properties": {
+        "opset": {"type": "integer", "minimum": 17},
+        "opset_reason": {"type": "string"},
+        "input_name": {"const": "pixel_values"},
+        "input_dtype": {"const": "float32"},
+        "input_shape": {"type": "array"},
+        "outputs": {"type": "array", "items": {"$ref": "#/$defs/onnxOutput"}}
+      }
+    },
+    "generator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["torch", "transformers", "pillow", "numpy", "onnx", "onnxruntime"],
+      "properties": {
+        "torch": {"type": ["string", "null"]},
+        "transformers": {"type": ["string", "null"]},
+        "pillow": {"type": ["string", "null"]},
+        "numpy": {"type": ["string", "null"]},
+        "onnx": {"type": ["string", "null"]},
+        "onnxruntime": {"type": ["string", "null"]}
+      }
+    }
+  }
+}

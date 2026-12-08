@@ -1,0 +1,433 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/metrics.json",
+  "title": "MetricsRegistry",
+  "description": "Canonical metric registry (V1, V7)",
+  "schema_version": 1,
+  "metrics": [
+    {
+      "name": "accuracy",
+      "tasks": ["classification"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Fraction of correct predictions"
+    },
+    {
+      "name": "macro_f1",
+      "tasks": ["classification"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Macro-averaged F1 score"
+    },
+    {
+      "name": "micro_f1",
+      "tasks": ["classification"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Micro-averaged F1 score"
+    },
+    {
+      "name": "weighted_f1",
+      "tasks": ["classification"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Weighted F1 score"
+    },
+    {
+      "name": "roc_auc",
+      "tasks": ["classification"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": true,
+      "needs_scores": true,
+      "description": "Area under ROC curve. Binary form accepts decision scores. Multiclass one-vs-rest macro requires class probabilities that sum to 1."
+    },
+    {
+      "name": "log_loss",
+      "tasks": ["classification"],
+      "direction": "minimize",
+      "range": [0.0, null],
+      "needs_proba": true,
+      "needs_scores": false,
+      "description": "Cross-entropy loss"
+    },
+    {
+      "name": "ece",
+      "tasks": ["classification"],
+      "direction": "minimize",
+      "range": [0.0, 1.0],
+      "needs_proba": true,
+      "needs_scores": false,
+      "description": "Expected calibration error"
+    },
+    {
+      "name": "macro_precision",
+      "tasks": ["classification"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Macro-averaged precision"
+    },
+    {
+      "name": "micro_precision",
+      "tasks": ["classification"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Micro-averaged precision"
+    },
+    {
+      "name": "weighted_precision",
+      "tasks": ["classification"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Support-weighted precision"
+    },
+    {
+      "name": "macro_recall",
+      "tasks": ["classification"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Macro-averaged recall"
+    },
+    {
+      "name": "micro_recall",
+      "tasks": ["classification"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Micro-averaged recall"
+    },
+    {
+      "name": "weighted_recall",
+      "tasks": ["classification"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Support-weighted recall"
+    },
+    {
+      "name": "balanced_accuracy",
+      "tasks": ["classification"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Macro-averaged recall. Canonical name; mean_per_class_accuracy is an optimize_for alias."
+    },
+    {
+      "name": "mcc",
+      "tasks": ["classification"],
+      "direction": "maximize",
+      "range": [-1.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Matthews correlation coefficient"
+    },
+    {
+      "name": "cohen_kappa",
+      "tasks": ["classification"],
+      "direction": "maximize",
+      "range": [-1.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Unweighted Cohen's kappa"
+    },
+    {
+      "name": "top_k_accuracy",
+      "tasks": ["classification"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "Fraction of truths among the top k scores. k is a parameter (default 2), not part of the name."
+    },
+    {
+      "name": "roc_auc_ovo",
+      "tasks": ["classification"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": true,
+      "needs_scores": true,
+      "description": "Multiclass ROC AUC, one-vs-one macro. Requires class probabilities that sum to 1. roc_auc stays binary or one-vs-rest macro."
+    },
+    {
+      "name": "mse",
+      "tasks": ["regression", "quality_scoring"],
+      "direction": "minimize",
+      "range": [0.0, null],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Mean squared error"
+    },
+    {
+      "name": "rmse",
+      "tasks": ["regression", "quality_scoring"],
+      "direction": "minimize",
+      "range": [0.0, null],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Root mean squared error"
+    },
+    {
+      "name": "mae",
+      "tasks": ["regression", "quality_scoring"],
+      "direction": "minimize",
+      "range": [0.0, null],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Mean absolute error"
+    },
+    {
+      "name": "r2",
+      "tasks": ["regression"],
+      "direction": "maximize",
+      "range": [null, 1.0],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "R-squared (coefficient of determination)"
+    },
+    {
+      "name": "mape",
+      "tasks": ["regression", "quality_scoring"],
+      "direction": "minimize",
+      "range": [0.0, null],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Mean absolute percentage error. Rows with a zero target are skipped; the metric is omitted when every target is zero."
+    },
+    {
+      "name": "median_ae",
+      "tasks": ["regression", "quality_scoring"],
+      "direction": "minimize",
+      "range": [0.0, null],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Median absolute error"
+    },
+    {
+      "name": "ndcg",
+      "tasks": ["reranking", "relevance_scoring"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "Normalized discounted cumulative gain"
+    },
+    {
+      "name": "ndcg@10",
+      "tasks": ["reranking", "relevance_scoring"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "NDCG at rank 10"
+    },
+    {
+      "name": "map",
+      "tasks": ["reranking", "relevance_scoring"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "Mean average precision"
+    },
+    {
+      "name": "mrr",
+      "tasks": ["reranking", "relevance_scoring"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "Mean reciprocal rank"
+    },
+    {
+      "name": "mrr@10",
+      "tasks": ["reranking", "relevance_scoring"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "Mean reciprocal rank at 10"
+    },
+    {
+      "name": "recall@10",
+      "tasks": ["reranking", "relevance_scoring"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "Mean recall at rank 10. A relevance above 0 is relevant. A query with no relevant item scores 0."
+    },
+    {
+      "name": "auroc",
+      "tasks": ["anomaly_detection"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "Area under ROC for anomaly detection"
+    },
+    {
+      "name": "auprc",
+      "tasks": ["anomaly_detection"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "Average precision for anomaly detection"
+    },
+    {
+      "name": "f1",
+      "tasks": ["anomaly_detection"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "F1 of the anomaly class at a score threshold"
+    },
+    {
+      "name": "precision@10",
+      "tasks": ["anomaly_detection"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "Precision at rank 10. A higher score is more anomalous. k past the end of the list uses the list length as the denominator."
+    },
+    {
+      "name": "spearman",
+      "tasks": ["similarity", "regression"],
+      "direction": "maximize",
+      "range": [-1.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "Spearman rank correlation"
+    },
+    {
+      "name": "srocc",
+      "tasks": ["regression", "quality_scoring"],
+      "direction": "maximize",
+      "range": [-1.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "Spearman rank-order correlation coefficient"
+    },
+    {
+      "name": "plcc",
+      "tasks": ["regression", "quality_scoring", "similarity"],
+      "direction": "maximize",
+      "range": [-1.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "Pearson linear correlation coefficient"
+    }
+  ],
+  "system_metrics": [
+    {
+      "name": "head_bytes",
+      "direction": "minimize",
+      "unit": "bytes",
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Size of the model head artifact"
+    },
+    {
+      "name": "artifact_bytes",
+      "direction": "minimize",
+      "unit": "bytes",
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Total artifact size including head and features"
+    },
+    {
+      "name": "encoder_ms_p50",
+      "direction": "minimize",
+      "unit": "milliseconds",
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Encoder latency (50th percentile)"
+    },
+    {
+      "name": "encoder_ms_p95",
+      "direction": "minimize",
+      "unit": "milliseconds",
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Encoder latency (95th percentile)"
+    },
+    {
+      "name": "head_ms_p50",
+      "direction": "minimize",
+      "unit": "milliseconds",
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Head inference latency (50th percentile)"
+    },
+    {
+      "name": "head_ms_p95",
+      "direction": "minimize",
+      "unit": "milliseconds",
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Head inference latency (95th percentile)"
+    },
+    {
+      "name": "end_to_end_ms_p50",
+      "direction": "minimize",
+      "unit": "milliseconds",
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "End-to-end latency (decode, preprocess, encode, and head) at the 50th percentile. Reported separately from encoder_ms_p50 and head_ms_p50."
+    },
+    {
+      "name": "peak_rss_mb",
+      "direction": "minimize",
+      "unit": "megabytes",
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Peak resident set size during inference"
+    },
+    {
+      "name": "fit_seconds",
+      "direction": "minimize",
+      "unit": "seconds",
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Time to fit the model"
+    }
+  ],
+  "optimize_for_aliases": {
+    "accuracy": ["accuracy"],
+    "latency": ["head_ms_p50", "encoder_ms_p50"],
+    "size": ["head_bytes", "artifact_bytes"],
+    "balanced": ["accuracy", "head_ms_p50", "head_bytes"],
+    "production": ["accuracy", "head_ms_p95", "encoder_ms_p95", "artifact_bytes"],
+    "mean_per_class_accuracy": ["balanced_accuracy"]
+  },
+  "default_primary": {
+    "classification": "macro_f1",
+    "regression": "rmse",
+    "reranking": "ndcg@10",
+    "relevance_scoring": "ndcg@10",
+    "quality_scoring": "rmse",
+    "anomaly_detection": "auroc",
+    "similarity": "spearman"
+  }
+}

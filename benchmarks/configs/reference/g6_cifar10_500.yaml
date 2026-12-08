@@ -1,0 +1,124 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: reference/g6_cifar10_500
+protocol: full
+dataset:
+  hf_id: uoft-cs/cifar10
+  revision: 0b2714987fa478483af9968de7c934580d0bb9a2
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    test: test
+  license: 'card: unknown No explicit license on https://www.cs.toronto.edu/~kriz/cifar.html (Krizhevsky
+    2009 tech report); used universally for research'
+  license_class: unknown
+  benchmark_only: false
+task:
+  type: classification
+  primary_metric: accuracy
+  secondary_metrics: [macro_f1]
+encoders: [dinov2-small]
+sweep:
+  families: [svc]
+  budget:
+    max_trials: 90
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: prior baseline (D2)
+  metric: accuracy
+  value: 0.93
+  verified: true
+  source: Earlier deployment (~93%)
+  notes: target to reproduce/beat on public stand-ins; not same data
+- name: prior baseline head size (KB = 1000)
+  metric: head_bytes
+  value: 255000
+  verified: true
+  source: Earlier design note (~255 KB), converted with KB = 1000 bytes
+  notes: Exact byte count 255 * 1000. Not a new measurement.
+- name: prior baseline head size (KiB = 1024)
+  metric: head_bytes
+  value: 261120
+  verified: true
+  source: Earlier design note (~255 KB), converted with KiB = 1024 bytes
+  notes: Exact byte count 255 * 1024. The original wording did not choose KB versus KiB.
+- name: prior baseline artifact size (KB = 1000)
+  metric: artifact_bytes
+  value: 255000
+  verified: true
+  source: Earlier design note (~255 KB), recorded as an exact byte count with KB = 1000
+  notes: The stated target is head size. artifact_bytes stores that target as an exact integer rather
+    than a rounded KB string. It is not a separate measured artifact.
+- name: prior baseline CPU latency
+  metric: end_to_end_ms_p50
+  value: 31.0
+  verified: true
+  source: Earlier design note (~31 ms CPU)
+  notes: Original measurement scope is unknown. Recorded as the end-to-end target only. encoder_ms_p50
+    and head_ms_p50 are reported separately and are not derived from this number.
+- name: prior baseline encoder latency
+  metric: encoder_ms_p50
+  value: null
+  verified: false
+  source: The earlier design note reports one ~31 ms figure and does not split encoder latency
+  notes: UNVERIFIED — encoder latency was not reported separately
+- name: prior baseline head latency
+  metric: head_ms_p50
+  value: null
+  verified: false
+  source: The earlier design note reports one ~31 ms figure and does not split head latency
+  notes: UNVERIFIED — head latency was not reported separately
+- name: DINOv2 ViT-S/14 linear probe
+  metric: accuracy
+  value: 0.977
+  verified: true
+  source: arXiv 2304.07193 (DINOv2, TMLR 01/2024) Table 8 (C10)
+  notes: full-dataset linear probe; NOT comparable to 500-image runs
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [svc]
+  tolerances: default
+report:
+  compare: [accuracy, macro_f1, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  full:
+    max_items: 1000
+    sampling: stratified
+    seed: 0
+    note: 10 classes x 50 train images = 500; test = 50 per class from official test = 500
+g6:
+  prediction: [predict, argmax_proba]
+  headline: predict
+  preset: old-app-baseline
+  encoder_model_id: facebook/dinov2-small
+  encoder_revision: ed25f3a31f01632728cabb09d1542f84ab7b0056
+  pooling: pooler
+  train_per_class: 50
+  test_per_class: 50
+  repeats: 5
+  seeds: [0, 1, 2, 3, 4]
+  runtime_pins:
+    transformers: 4.38.1
+    torch: 2.2.1
+    scikit-learn: 1.4.1.post1
+    numpy: 1.26.4
+    faiss-cpu: 1.8.0.post1
+  size:
+    bytes_per_kb: 1000
+    bytes_per_kib: 1024
+    head_bytes_kb: 255000
+    head_bytes_kib: 261120
+    artifact_bytes: 255000
+  notes: Headline label rule is SVC.predict. argmax_proba is also reported. artifact_bytes is the exact
+    integer for the stated ~255 KB target using KB = 1000 (255000). head_bytes_kib is the same stated
+    size using KiB = 1024 (261120). These are unit conversions of the earlier baseline figures, not new measurements.
+    encoder_ms_p50 and head_ms_p50 are reported separately from the stated ~31 ms end-to-end target and
+    are not derived from it.

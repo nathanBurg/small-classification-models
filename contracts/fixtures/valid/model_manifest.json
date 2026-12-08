@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "artifact_id": "scm-model-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+  "created_at": "2026-01-15T12:00:00Z",
+  "producer": {
+    "name": "scm",
+    "version": "0.1.0",
+    "runtime": "python"
+  },
+  "portable": true,
+  "task": {
+    "type": "classification",
+    "target": "label",
+    "classes": ["cat", "dog"],
+    "primary_metric": "accuracy"
+  },
+  "encoders": [
+    {
+      "name": "dinov2-small",
+      "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "model_id": "facebook/dinov2-small",
+      "revision": "abc123",
+      "pooling": "pooler",
+      "dim": 384,
+      "license": "apache-2.0",
+      "gated": false,
+      "state": {"format": "scm-tabular-ops", "schema_version": 1, "files": {"tabular.json": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "tabular.safetensors": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+    }
+  ],
+  "features": [
+    {"op": "l2_normalize"}
+  ],
+  "head": {
+    "family": "svc",
+    "layout": "kernel_svm",
+    "params": {"C": 10, "kernel": "rbf"},
+    "kernel_svm_tensors": {
+      "support_vectors": "support_vectors",
+      "dual_coef": "dual_coef",
+      "intercept": "intercept",
+      "n_support": "n_support",
+      "prob_a": "prob_a",
+      "prob_b": "prob_b"
+    },
+    "file": "head.safetensors",
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "dataset": {
+    "name": "pets",
+    "version": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "n_train": 1000,
+    "n_val": 200,
+    "split": "stratified-5fold"
+  },
+  "metrics": {
+    "primary": "accuracy",
+    "val": {"accuracy": 0.93, "macro_f1": 0.92}
+  },
+  "performance": {
+    "head_bytes": 254812,
+    "head_ms_p50": 0.041,
+    "head_ms_p95": 0.065,
+    "runtime": "python",
+    "hardware_profile": "box-8vcpu-x86_64",
+    "threads": 8
+  },
+  "inference": {
+    "modes": ["embedding"],
+    "input_modality": "image",
+    "devices_tested": ["cpu"]
+  }
+}

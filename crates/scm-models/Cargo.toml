@@ -1,0 +1,31 @@
+[package]
+name = "scm-models"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Model inference and training: linear, SVM, kNN, MLP, trees, LightGBM"
+
+[dependencies]
+scm-core.workspace = true
+scm-embed.workspace = true
+ndarray.workspace = true
+thiserror.workspace = true
+safetensors.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+ndarray.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }

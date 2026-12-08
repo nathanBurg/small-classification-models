@@ -1,0 +1,74 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: regression/california_housing
+protocol: full
+dataset:
+  hf_id: gvlassis/california_housing
+  revision: 17110e600427385a20e8358b00adc9b032d185ff
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    validation: validation
+    test: test
+  license: 'card: mit StatLib (Pace & Barry 1997) via sklearn; not re-checked. HF card MIT.'
+  license_class: permissive
+  benchmark_only: false
+  config_name: default
+  columns:
+    input: '*'
+    label: MedHouseVal
+task:
+  type: regression
+  primary_metric: rmse
+  secondary_metrics: [r2, mae, spearman]
+encoders: [tabular-passthrough]
+pending_encoders: [tabular-passthrough]
+sweep:
+  families: [ridge, svr, knn, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: CatBoost tuned
+  metric: rmse
+  value: 0.423
+  verified: true
+  source: arXiv 2106.11959 Table 4 (CA)
+  notes: their split; target in $100k; Table 4 = ensembles
+- name: XGBoost tuned
+  metric: rmse
+  value: 0.431
+  verified: true
+  source: arXiv 2106.11959 Table 4 (CA)
+  notes: their split
+- name: FT-Transformer tuned
+  metric: rmse
+  value: 0.448
+  verified: true
+  source: arXiv 2106.11959 Table 4 (CA)
+  notes: their split
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, knn]
+  tolerances: default
+report:
+  compare: [rmse, r2, mae, spearman, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  smoke:
+    sampling: random
+    seed: 0
+    max_items: 20640
+    note: full 20,640 rows (tiny)
+  full:
+    sampling: random
+    seed: 0
+    note: 16,640 / 2,000 / 2,000 (mirror's split)
+    max_items: 20640

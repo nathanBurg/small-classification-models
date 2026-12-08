@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/cli/progress.json",
+  "title": "ProgressEvent",
+  "description": "NDJSON progress event for --progress json",
+  "type": "object",
+  "required": [
+    "event",
+    "job_id",
+    "stage"
+  ],
+  "properties": {
+    "event": {
+      "type": "string",
+      "const": "progress"
+    },
+    "job_id": {
+      "type": "string"
+    },
+    "stage": {
+      "type": "string",
+      "enum": [
+        "embed",
+        "sweep",
+        "evaluate",
+        "export",
+        "publish"
+      ]
+    },
+    "done": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "message": {
+      "type": "string"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "examples": [
+    {
+      "event": "progress",
+      "job_id": "j-12345",
+      "stage": "embed",
+      "done": 120,
+      "total": 1000,
+      "timestamp": "2026-10-19T02:15:00Z"
+    }
+  ],
+  "additionalProperties": false
+}

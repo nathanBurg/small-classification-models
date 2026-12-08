@@ -1,0 +1,116 @@
+//! `scm sweep` for a table, an `scm embed` cache, or `--embeddings`.
+
+use scm_core::CliError;
+use scm_sweep::{NamedCv, SweepArgs, run_tabular_with_cv};
+use std::path::Path;
+
+use crate::leaderboard_cmd;
+use crate::sweep_embed;
+
+pub fn run(
+    args: SweepArgs<'_>,
+    embeddings: Option<&str>,
+    right_embeddings: Option<&str>,
+    split: Option<&str>,
+    json_mode: bool,
+) -> Result<serde_json::Value, CliError> {
+    let source = Path::new(args.dataset);
+    let split = split.filter(|_| source.is_dir());
+    let recorded = split
+        .map(|name| scm_data::split::read_cv(source, name))
+        .transpose()?;
+    let features = sweep_embed::prepare(
+        args.dataset,
+        embeddings,
+        right_embeddings,
+        recorded.is_some(),
+    )?;
+    checkpoint()?;
+    let cv = split.zip(recorded).map(|(name, recorded)| NamedCv {
+        name,
+        dataset_name: recorded.dataset_name,
+        strategy: recorded.strategy,
+        version: recorded.version,
+        folds: recorded.folds,
+        refit_rows: recorded.holdout_train,
+        holdout_test: recorded.holdout_test,
+    });
+    let cv = cv
+        .map(|cv| {
+            let table_version = scm_data::dataset::read_spec(source)?.version;
+            cv.check_table_version(&table_version)?;
+            Ok::<_, CliError>(cv)
+        })
+        .transpose()?;
+    run_tabular_with_cv(args, features, cv, json_mode, |summary, weights, trials| {
+        let board = leaderboard_cmd::rank(summary, weights, trials)?;
+        Ok((board.best, board.rows))
+    })
+}
+
+static CANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn cancelled() -> bool {
+    CANCELLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn checkpoint() -> Result<(), CliError> {
+    if cancelled() {
+        return Err(CliError::new("INTERRUPTED", "cancelled"));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+pub(crate) fn install_interrupt_handler() -> std::io::Result<()> {
+    use std::ffi::c_int;
+
+    // `sighandler_t` is pointer-sized; SIG_DFL is 0 and SIG_ERR is -1.
+    unsafe extern "C" {
+        fn signal(number: c_int, handler: usize) -> usize;
+    }
+
+    extern "C" fn interrupt(number: c_int) {
+        CANCELLED.store(true, std::sync::atomic::Ordering::Relaxed);
+        // SAFETY: signal() is async-signal-safe. Restoring SIG_DFL makes a
+        // second Ctrl-C terminate the process instead of waiting for the trial.
+        unsafe { signal(number, 0) };
+    }
+
+    for number in [2, 15] {
+        // SAFETY: SIGINT and SIGTERM use this C callback ABI. The handler only
+        // stores to a lock-free atomic, resets itself, and lives for the process lifetime.
+        if unsafe { signal(number, interrupt as extern "C" fn(c_int) as usize) } == usize::MAX {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn install_interrupt_handler() -> std::io::Result<()> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
+    }
+
+    extern "system" fn interrupt(event: u32) -> i32 {
+        // A second Ctrl-C falls through to the default handler, which exits.
+        if event <= 1 && !CANCELLED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return 1;
+        }
+        0
+    }
+
+    // SAFETY: the callback has the Win32 console handler ABI and lives for
+    // the process lifetime. The first Ctrl-C or Ctrl-Break only sets the atomic flag.
+    if unsafe { SetConsoleCtrlHandler(interrupt, 1) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn install_interrupt_handler() -> std::io::Result<()> {
+    Ok(())
+}

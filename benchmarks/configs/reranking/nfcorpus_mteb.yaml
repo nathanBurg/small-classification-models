@@ -1,0 +1,84 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: reranking/nfcorpus_mteb
+protocol: mteb
+dataset:
+  hf_id: mteb/nfcorpus
+  revision: ec0fa4fe99da2ff19ca1214b7966684033a58814
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    validation: dev
+    test: test
+  license: NFCorpus (Boteva et al. 2016) — not re-checked
+  license_class: unknown
+  benchmark_only: true
+  config_name: default
+  columns:
+    input: [queries, corpus]
+    label: qrels.score (graded)
+  notes: 'Secondary metrics present in the research notes but not in the contract registry, omitted from
+    secondary_metrics: recall@100. MTEB retrieval numbers are reported separately from the full BM25-reranking
+    probe.'
+task:
+  type: reranking
+  primary_metric: ndcg@10
+  secondary_metrics: [map, mrr@10]
+encoders: [minilm-l6, e5-small-v2, bge-small-en-v1.5]
+pending_encoders: [bge-small-en-v1.5]
+sweep:
+  families: [ridge, lightgbm_lambdarank, logreg]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: BM25
+  metric: ndcg@10
+  value: 0.325
+  verified: true
+  source: arXiv 2104.08663 Table 2
+  notes: lexical
+- name: BM25 + CE MiniLM-L6
+  metric: ndcg@10
+  value: 0.35
+  verified: true
+  source: arXiv 2104.08663 Table 2
+  notes: rerank
+- name: all-MiniLM-L6-v2 dense
+  metric: ndcg@10
+  value: 0.3159
+  verified: true
+  source: MTEB results repo github.com/embeddings-benchmark/results NFCorpus.json
+  notes: MTEB retrieval
+- name: e5-small-v2 dense
+  metric: ndcg@10
+  value: 0.3245
+  verified: true
+  source: https://github.com/embeddings-benchmark/results/blob/6dc609bacf737ea0ddb3799008116f775df12eda/results/intfloat__e5-small-v2/external/NFCorpus.json
+  notes: MTEB retrieval
+- name: bge-small-en-v1.5 dense
+  metric: ndcg@10
+  value: 0.3431
+  verified: true
+  source: https://github.com/embeddings-benchmark/results/blob/6dc609bacf737ea0ddb3799008116f775df12eda/results/BAAI__bge-small-en-v1.5/external/NFCorpus.json
+  notes: MTEB retrieval
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge]
+  tolerances: default
+report:
+  compare: [ndcg@10, map, mrr@10, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  full:
+    sampling: random
+    seed: 0
+    note: qrels 110,575 / 11,385 / 12,334; 3,237 queries; 3,633 docs
+    max_items: 134294

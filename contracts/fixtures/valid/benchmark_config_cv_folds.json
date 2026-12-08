@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "id": "audio/cv_example",
+  "protocol": "full",
+  "dataset": {
+    "hf_id": "example/folds",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "gated": false,
+    "split": {"kind": "cv_folds", "fold_column": "fold", "folds": 5},
+    "split_map": {"train": "train"},
+    "columns": {"input": "audio", "label": "target"},
+    "license": "cc-by-nc-3.0",
+    "license_class": "non_commercial",
+    "benchmark_only": true
+  },
+  "task": {"type": "classification", "primary_metric": "accuracy"},
+  "encoders": ["clap-htsat"],
+  "sweep": {"families": ["logreg"], "budget": {"max_trials": 5}, "seed": 0},
+  "hardware": {"embed": "box-8vcpu-x86_64", "latency": "box-8vcpu-x86_64", "threads": [1, 8]},
+  "baselines": [
+    {
+      "name": "cited",
+      "metric": "accuracy",
+      "value": 93.1,
+      "verified": true,
+      "source": "arXiv 0000.00000 Table 6"
+    }
+  ],
+  "parity": {
+    "reference_backend": "sklearn",
+    "candidate_backend": "rust",
+    "families": ["logreg"],
+    "tolerances": "default"
+  },
+  "report": {
+    "compare": ["accuracy", "encoder_ms_p50", "head_ms_p50", "end_to_end_ms_p50", "artifact_bytes", "head_bytes"]
+  }
+}

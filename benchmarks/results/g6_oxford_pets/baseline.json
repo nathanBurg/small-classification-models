@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "config_id": "reference/g6_oxford_pets_standin",
+  "source": {
+    "kind": "python_scm_sweep_on_frozen_cache",
+    "documented_in": "docs/results/g6_rust_gate.md",
+    "encoder": "dinov2-small (app_baseline pooling=pooler)",
+    "dataset": "timm/oxford-iiit-pet",
+    "notes": "CV accuracy from the recorded Python side of the Rust G6 gate on the frozen Oxford-IIIT Pet embedding cache. Images are not committed."
+  },
+  "task": "classification",
+  "primary_metric": "accuracy",
+  "tolerance": 0.005,
+  "spread_families": {
+    "rf": {
+      "range": [
+        0.338587,
+        0.3875
+      ],
+      "tolerance": 0.048913
+    },
+    "mlp": {
+      "range": [
+        0.148641,
+        0.211685
+      ],
+      "tolerance": 0.063043
+    }
+  },
+  "best_family": "svc",
+  "families": {
+    "logreg": 0.950543,
+    "ridge": 0.942663,
+    "knn": 0.930435,
+    "prototype": 0.924185,
+    "rf": 0.344293,
+    "mlp": 0.169022,
+    "svc": 0.964402,
+    "lightgbm": 0.697554,
+    "xgboost": 0.783967
+  },
+  "runnable": "cached-embedding",
+  "skip_reason": "requires a frozen G6 embedding cache (--root)"
+}

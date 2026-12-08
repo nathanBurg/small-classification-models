@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "dataset_version": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "splits": {
+    "cv5": {
+      "kind": "kfold",
+      "k": 5,
+      "strategy": "stratified",
+      "seed": 42,
+      "pool": "holdout.train"
+    }
+  }
+}

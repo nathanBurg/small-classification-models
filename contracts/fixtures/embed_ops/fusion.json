@@ -1,0 +1,29 @@
+{
+  "blocks": [
+    {
+      "hex": "3f800000400000004040000040800000",
+      "shape": [
+        2,
+        2
+      ]
+    },
+    {
+      "hex": "40a0000040c00000",
+      "shape": [
+        2,
+        1
+      ]
+    }
+  ],
+  "encoding": "ieee754-binary32-hex",
+  "expected": {
+    "hex": "3f8000004000000040a00000404000004080000040c00000",
+    "shape": [
+      2,
+      3
+    ]
+  },
+  "note": "Feature-axis concat, block order preserved.",
+  "op": "fusion",
+  "seed": 53
+}

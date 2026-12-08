@@ -1,0 +1,1 @@
+{"encoder":"e5-small-v2","model_id":"intfloat/e5-small-v2","revision":"ffb93f3bd4047442299a41ebb6fa998a38507c52","tokenizer_revision":"ffb93f3bd4047442299a41ebb6fa998a38507c52","shape":[10,384],"pad_token_id":0,"versions":{"torch":"2.15.0+cpu","transformers":"5.25.1","tokenizers":"0.23.3"}}

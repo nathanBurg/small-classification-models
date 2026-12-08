@@ -1,0 +1,1 @@
+{"schema_version":1,"name":"images","version":"sha256:5044a9a4d1e343c0832912ecc235af4cdc45428189042908c67263cebcd92e62","task":{"type":"classification","target":"label","classes":["ash","elm","oak","ghost"]},"modalities":{"image":"image"},"source":{"kind":"folder","uri":"file://{scratch}/images"},"created_at":"2000-01-01T00:00:00Z"}

@@ -1,0 +1,1 @@
+{"backends":["ort"],"dim":2,"dtype":"float32","gated":false,"license":"apache-2.0","modality":"tabular","model_id":"scm/synthetic","name":"synthetic","pooling":"mean","revision":"synthetic-0","schema_version":1}

@@ -1,0 +1,8 @@
+{
+  "success": false,
+  "error": {
+    "code": "INVALID_INPUT",
+    "message": "Dataset not found",
+    "hintt": "Check the path"
+  }
+}

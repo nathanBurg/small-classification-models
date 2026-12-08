@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "trial_id": "t-0001",
+  "status": "unknown_status",
+  "config": {
+    "features": {
+      "encoders": [{"encoder_id": "test", "pooling": "cls"}],
+      "fusion": "none",
+      "ops": []
+    },
+    "family": "svc",
+    "backend": "sklearn",
+    "params": {}
+  },
+  "config_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "seed": 0,
+  "runtime": "python"
+}

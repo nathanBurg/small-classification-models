@@ -1,0 +1,101 @@
+# Suite manifest validated by contracts/schemas/benchmark_suite.json.
+schema_version: 1
+suite: full
+description: >-
+  Every verified config, including partial mirrors, the three G6 reference runs, and the
+  DINOv2 Table 8 reference configs. ImageNet-1k
+  is optional and blocked. OpenML-CC18 is deferred. It isn't hosted on Hugging Face,
+  so it doesn't fit the HF-pinned resolver (pinned revision + sha256). Grinsztajn
+  (inria-soda/tabular-benchmark) and Adult cover tabular classification meanwhile. MTEB protocol
+  variants live in the mteb suite and are not full probes.
+members:
+- id: anomaly/heloc
+  tier: full
+- id: audio/esc50
+  tier: full
+- id: audio/speech_commands_v2
+  tier: full
+- id: image/caltech101
+  tier: full
+- id: image/cifar10
+  tier: full
+- id: image/cifar100
+  tier: full
+- id: image/cub200
+  tier: full
+- id: image/dtd
+  tier: full
+- id: image/eurosat
+  tier: full
+- id: image/fgvc_aircraft
+  tier: full
+- id: image/flowers102
+  tier: full
+- id: image/food101
+  tier: full
+- id: image/oxford_pets
+  tier: full
+- id: image/stanford_cars
+  tier: full
+- id: image/sun397
+  tier: full
+- id: multimodal/hateful_memes
+  tier: full
+- id: multimodal/mm_imdb
+  tier: full
+- id: multimodal/upmc_food101
+  tier: full
+- id: reference/dinov2_cifar10
+  tier: full
+- id: reference/dinov2_dtd
+  tier: full
+- id: reference/dinov2_oxford_pets
+  tier: full
+- id: reference/g6_cifar10_500
+  tier: full
+- id: reference/g6_food101_500
+  tier: full
+- id: reference/g6_oxford_pets_500
+  tier: full
+- id: regression/california_housing
+  tier: full
+- id: regression/koniq10k
+  tier: full
+- id: regression/stsb
+  tier: full
+- id: reranking/askubuntu
+  tier: full
+- id: reranking/fiqa
+  tier: full
+- id: reranking/msmarco_v11_dev
+  tier: full
+- id: reranking/nfcorpus
+  tier: full
+- id: reranking/scidocs_rr
+  tier: full
+- id: reranking/scifact
+  tier: full
+- id: reranking/stackoverflowdup
+  tier: full
+- id: similarity/stsb
+  tier: full
+- id: tabular/adult
+  tier: full
+- id: tabular/grinsztajn_classification
+  tier: full
+- id: tabular/grinsztajn_regression
+  tier: full
+- id: text/ag_news
+  tier: full
+- id: text/banking77
+  tier: full
+- id: text/emotion
+  tier: full
+- id: text/imdb
+  tier: full
+- id: text/sst2
+  tier: full
+optional:
+- id: image/imagenet1k
+  reason: Blocked. Hugging Face ImageNet terms are not accepted (token receives HTTP 403). Not part of
+    the full suite.

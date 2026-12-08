@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/schemas/sweep.json",
+  "title": "SweepSummary",
+  "description": "Summary of a completed sweep",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "sweep_id",
+    "started_at",
+    "finished_at",
+    "dataset",
+    "task",
+    "search",
+    "objectives",
+    "hardware",
+    "n_trials",
+    "best_trial_id",
+    "pareto_trial_ids",
+    "trials_file"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "sweep_id": {
+      "type": "string"
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finished_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "dataset": {
+      "type": "object",
+      "required": [
+        "name",
+        "version",
+        "n_train"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "n_train": {
+          "type": "integer"
+        },
+        "n_val": {
+          "type": "integer"
+        },
+        "split": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "task": {
+      "$ref": "dataset_spec.json#/$defs/TaskSpec"
+    },
+    "search": {
+      "type": "object",
+      "required": [
+        "backend",
+        "seed",
+        "cv",
+        "budget"
+      ],
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "cv": {
+          "type": "object",
+          "required": [
+            "splits"
+          ],
+          "properties": {
+            "splits": {
+              "type": "string",
+              "description": "Name of split set at splits/<name>.parquet (S5)"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "budget": {
+          "type": "object",
+          "properties": {
+            "max_trials": {
+              "type": "integer"
+            },
+            "max_minutes": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "objectives": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      },
+      "description": "Metric name -> weight (positive = maximize, negative = minimize)"
+    },
+    "hardware": {
+      "type": "object",
+      "required": [
+        "profile",
+        "executor"
+      ],
+      "properties": {
+        "profile": {
+          "type": "string"
+        },
+        "executor": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "n_trials": {
+      "type": "object",
+      "required": [
+        "ok",
+        "failed",
+        "pruned"
+      ],
+      "properties": {
+        "ok": {
+          "type": "integer"
+        },
+        "failed": {
+          "type": "integer"
+        },
+        "pruned": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "best_trial_id": {
+      "type": "string"
+    },
+    "pareto_trial_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "trials_file": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

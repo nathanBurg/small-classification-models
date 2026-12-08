@@ -1,0 +1,90 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: text/emotion_mteb
+protocol: mteb
+dataset:
+  hf_id: mteb/emotion
+  revision: 4f58c6b202a23cf9a4da393831edf4f9183cad37
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    validation: validation
+    test: test
+  license: 'card: unknown dair-ai/emotion card: ''should be used for educational and research purposes
+    only'' (verified)'
+  license_class: research_only
+  benchmark_only: true
+  config_name: default
+  columns:
+    input: text
+    label: label
+  notes: 'Canonical upstream dair-ai/emotion (parquet, sha cab853a1…) has identical counts. MTEB classification:
+    sklearn LogisticRegression(max_iter=100) on frozen embeddings, train split undersampled to samples_per_label
+    (default 8; EmotionClassification overrides 16) per experiment, mean of n_experiments=10 (mteb/abstasks/AbsTaskClassification.py
+    @1.12.75). This is a FEW-SHOT-style protocol, not a full-train probe. MTEB protocol, reported separately
+    from the full probe: LogisticRegression(max_iter=100) on train undersampled to 16 samples per label,
+    mean of 10 experiments.'
+task:
+  type: classification
+  primary_metric: accuracy
+  secondary_metrics: [macro_f1]
+encoders: [minilm-l6, e5-small-v2, bge-small-en-v1.5]
+pending_encoders: [bge-small-en-v1.5]
+sweep:
+  families: [logreg, linear_svc, svc, knn, ridge, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: all-MiniLM-L6-v2 (MTEB logReg, 16/label)
+  metric: accuracy
+  value: 0.4083
+  verified: true
+  source: https://github.com/embeddings-benchmark/results/blob/6dc609bacf737ea0ddb3799008116f775df12eda/results/sentence-transformers__all-MiniLM-L6-v2/8b3219a92973c328a8e22fadcfa821b5dc75636a/EmotionClassification.json (mteb 1.12.75 @ 5c73ae9079a07e31cc73c9c2a6aea3244ea971ce)
+  notes: MTEB logReg, 16/label
+- name: e5-small-v2 (MTEB logReg, 16/label)
+  metric: accuracy
+  value: 0.4706
+  verified: true
+  source: https://github.com/embeddings-benchmark/results/blob/6dc609bacf737ea0ddb3799008116f775df12eda/results/intfloat__e5-small-v2/external/EmotionClassification.json (mteb 1.12.75 @ 5c73ae9079a07e31cc73c9c2a6aea3244ea971ce)
+  notes: MTEB logReg, 16/label
+- name: bge-small-en-v1.5 (MTEB logReg, 16/label)
+  metric: accuracy
+  value: 0.4784
+  verified: true
+  source: https://github.com/embeddings-benchmark/results/blob/6dc609bacf737ea0ddb3799008116f775df12eda/results/BAAI__bge-small-en-v1.5/external/EmotionClassification.json (mteb 1.12.75 @ 5c73ae9079a07e31cc73c9c2a6aea3244ea971ce)
+  notes: MTEB logReg, 16/label
+- name: Fine-tuned SOTA
+  metric: accuracy
+  value: null
+  verified: false
+  source: UNVERIFIED
+  notes: UNVERIFIED — value intentionally null
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, logreg, linear_svc, knn]
+  tolerances: default
+report:
+  compare: [accuracy, macro_f1, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  smoke:
+    sampling: stratified
+    seed: 0
+    max_items: 4000
+    note: 2,000 train subsample + 2,000 test
+  full:
+    sampling: stratified
+    seed: 0
+    note: 16,000 / 2,000 / 2,000 at MTEB-pinned revision
+    max_items: 20000
+fewshot:
+  k: [1, 5, 10, 50]
+  seeds: [0, 1, 2, 3, 4]

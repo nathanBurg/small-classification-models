@@ -1,0 +1,100 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: image/imagenet1k
+protocol: full
+dataset:
+  hf_id: ILSVRC/imagenet-1k
+  revision: 49e2ee26f3810fb5a7536bbf732a7b07389a47b5
+  gated: true
+  split:
+    kind: official
+  split_map:
+    train: train
+    test: validation
+  license: 'card: other ImageNet terms of access (non-commercial research/education); HF card license
+    ''other'', gated: auto'
+  license_class: research_only
+  benchmark_only: true
+  config_name: default
+  columns:
+    input: image
+    label: label
+  notes: 'Access requires accepting the dataset terms on Hugging Face. This config is optional and
+    excluded from the full suite. Subset results are not comparable to full ImageNet-1k results.'
+task:
+  type: classification
+  primary_metric: accuracy
+  secondary_metrics: [macro_f1]
+encoders: [dinov2-small, dinov2-base, dinov3-vits16plus, siglip2-base]
+pending_encoders: [dinov3-vits16plus]
+sweep:
+  families: [logreg, linear_svc, svc, knn, ridge, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: DINOv2 ViT-S/14 kNN
+  metric: accuracy
+  value: 0.79
+  verified: true
+  source: arXiv 2304.07193 (DINOv2, TMLR 01/2024) Table 4
+  notes: frozen kNN
+- name: DINOv2 ViT-S/14 linear
+  metric: accuracy
+  value: 0.811
+  verified: true
+  source: arXiv 2304.07193 (DINOv2, TMLR 01/2024) Table 4
+  notes: frozen linear
+- name: DINOv2 ViT-B/14 kNN
+  metric: accuracy
+  value: 0.821
+  verified: true
+  source: arXiv 2304.07193 (DINOv2, TMLR 01/2024) Table 4
+  notes: frozen kNN
+- name: DINOv2 ViT-B/14 linear
+  metric: accuracy
+  value: 0.845
+  verified: true
+  source: arXiv 2304.07193 (DINOv2, TMLR 01/2024) Table 4
+  notes: frozen linear
+- name: DINOv3 ViT-S/16 IN-ReaL linear
+  metric: accuracy
+  value: 0.87
+  verified: true
+  source: arXiv 2508.10104v1 (DINOv3) Table 14
+  notes: frozen linear, ReaL labels; ReaL, not val
+- name: DINOv3 ViT-S+/16 IN-ReaL linear
+  metric: accuracy
+  value: 0.88
+  verified: true
+  source: arXiv 2508.10104v1 (DINOv3) Table 14
+  notes: frozen linear, ReaL labels; ReaL, not val
+- name: DINOv3 ViT-B/16 IN-ReaL linear
+  metric: accuracy
+  value: 0.893
+  verified: true
+  source: arXiv 2508.10104v1 (DINOv3) Table 14
+  notes: frozen linear, ReaL labels; ReaL, not val
+- name: DINOv2 ViT-g/14 fine-tuned (224)
+  metric: accuracy
+  value: 0.885
+  verified: true
+  source: arXiv 2304.07193 (DINOv2, TMLR 01/2024) Table 5
+  notes: full fine-tuning
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, logreg, linear_svc, knn]
+  tolerances: default
+report:
+  compare: [accuracy, macro_f1, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  full:
+    sampling: stratified
+    seed: 0
+    note: optional 100-class subset only (val 5,000 as test + <=260 train/class); never in CI

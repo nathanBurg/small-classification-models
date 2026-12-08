@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "invalid-misspelled-field",
+  "modality": "text",
+  "model_id": "test/model",
+  "revision": "abc123",
+  "pooling": "mean",
+  "dim": 384,
+  "max_length": 512,
+  "dtype": "float32",
+  "preprocess": {
+    "kind": "text",
+    "max_lenght": 512
+  },
+  "backends": ["transformers"],
+  "license": "apache-2.0"
+}

@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Golden fixture for encoder fingerprint computation (RFC 8785 JCS + SHA-256)",
+  "test_cases": [
+    {
+      "name": "dinov2-small-pooler",
+      "description": "Image encoder with preprocess config",
+      "input": {
+        "model_id": "facebook/dinov2-small",
+        "revision": "abc123def456",
+        "pooling": "pooler",
+        "resolution": 224,
+        "dtype": "float32",
+        "preprocess": {
+          "kind": "image",
+          "resize": "256",
+          "crop": "224",
+          "interp": "bicubic",
+          "mean": [
+            "0.485",
+            "0.456",
+            "0.406"
+          ],
+          "std": [
+            "0.229",
+            "0.224",
+            "0.225"
+          ]
+        }
+      },
+      "canonical_json": "{\"dtype\":\"float32\",\"model_id\":\"facebook/dinov2-small\",\"pooling\":\"pooler\",\"preprocess\":{\"crop\":\"224\",\"interp\":\"bicubic\",\"kind\":\"image\",\"mean\":[\"0.485\",\"0.456\",\"0.406\"],\"resize\":\"256\",\"std\":[\"0.229\",\"0.224\",\"0.225\"]},\"resolution\":224,\"revision\":\"abc123def456\"}",
+      "expected_fingerprint": "34e3f438fa7275db105b5ee8516b36fd0fc2a1d55b6f835dbd1a63e9d82e9b11"
+    },
+    {
+      "name": "text-encoder-with-prefix",
+      "description": "Text encoder with extra field",
+      "input": {
+        "model_id": "intfloat/e5-small-v2",
+        "revision": "xyz789",
+        "pooling": "mean",
+        "max_length": 512,
+        "dtype": "float32",
+        "preprocess": {
+          "kind": "text",
+          "max_length": 512,
+          "prefix": "query: "
+        },
+        "extra": {
+          "passage_prefix": "passage: "
+        }
+      },
+      "canonical_json": "{\"dtype\":\"float32\",\"extra\":{\"passage_prefix\":\"passage: \"},\"max_length\":512,\"model_id\":\"intfloat/e5-small-v2\",\"pooling\":\"mean\",\"preprocess\":{\"kind\":\"text\",\"max_length\":512,\"prefix\":\"query: \"},\"revision\":\"xyz789\"}",
+      "expected_fingerprint": "eb64bf6907e34fcef2e74c18cf7683e7499712aed75b730d044ab117750b09ee"
+    },
+    {
+      "name": "order-independence",
+      "description": "Keys in different order should produce identical fingerprint",
+      "input_variant_a": {
+        "model_id": "test/model",
+        "revision": "v1",
+        "pooling": "cls",
+        "resolution": 224,
+        "dtype": "float32"
+      },
+      "input_variant_b": {
+        "dtype": "float32",
+        "pooling": "cls",
+        "model_id": "test/model",
+        "resolution": 224,
+        "revision": "v1"
+      },
+      "both_produce_fingerprint": "05d394fe605c7ffa26085c32ce713d7080756be24db601b44d059850c317d861"
+    },
+    {
+      "name": "float-formatting",
+      "description": "Test ES6 Number::toString formatting for various floats",
+      "input": {
+        "small_exp": 1e-06,
+        "medium_exp": 1.5e-05,
+        "decimal": 0.1,
+        "integer_float": 10.0,
+        "large_int": 1e+16,
+        "e16_plus_2": 10000000000000002.0,
+        "two_pow_53_plus_2": 9007199254740994.0,
+        "whole_edge": 33022960151940444.0,
+        "pow60": 1.152921504606847e+18,
+        "very_large_int": 1e+20,
+        "exp_notation": 1e+21,
+        "huge_exp": 1e+300,
+        "subnormal": 5e-324
+      },
+      "canonical_json": "{\"decimal\":0.1,\"e16_plus_2\":10000000000000002,\"exp_notation\":1e+21,\"huge_exp\":1e+300,\"integer_float\":10,\"large_int\":10000000000000000,\"medium_exp\":0.000015,\"pow60\":1152921504606847000,\"small_exp\":0.000001,\"subnormal\":5e-324,\"two_pow_53_plus_2\":9007199254740994,\"very_large_int\":100000000000000000000,\"whole_edge\":33022960151940444}",
+      "expected_fingerprint": "89bb3e5a7fed90445e9c26c29a278bb508081a51aa968db38926a8b7100fe134"
+    },
+    {
+      "name": "unicode-utf16-keys",
+      "description": "Object keys sort by raw UTF-16 code units. RFC 8785 does not NFC-normalize keys.",
+      "input": {
+        "caf\u00e9": "precomposed",
+        "cafe\u0301": "decomposed key is not NFC-normalized",
+        "\ud83d\ude00": "emoji (astral plane)",
+        "\u2028": "line separator"
+      },
+      "canonical_json": "{\"cafe\u0301\":\"decomposed key is not NFC-normalized\",\"caf\u00e9\":\"precomposed\",\"\u2028\":\"line separator\",\"\ud83d\ude00\":\"emoji (astral plane)\"}",
+      "expected_fingerprint": "06696d0f4fc4bb0b0cc058985a38898364cc6ae5430285c39d3884f0e0ebb98d"
+    }
+  ],
+  "notes": [
+    "Fingerprints computed by an earlier Python implementation",
+    "CI uses the committed fixtures without regenerating them.",
+    "Contract rule: null/None fields must be OMITTED from inputs, not set to null",
+    "RFC 8785 does not normalize object keys. NFC applies only to text content hashing."
+  ]
+}

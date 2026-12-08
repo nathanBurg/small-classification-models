@@ -1,0 +1,47 @@
+{
+  "components": {
+    "hex": "3f0740a93f2346c2bf0ac7e43e11843f3f3ecd50becdc7a43df0b04abf04cfee",
+    "shape": [
+      2,
+      4
+    ]
+  },
+  "encoding": "ieee754-binary32-hex",
+  "expected": {
+    "hex": "bf4cabebbf0c7deebf024b303f7fed193fcff8263f22b2b2bf433398bfc3b12dbfce32d83f540d514003a805bec599ac",
+    "shape": [
+      6,
+      2
+    ]
+  },
+  "expected_whiten": {
+    "hex": "bf0a53c1bf0e40d2beb01e2c3f81913b3f8c8e533f24bcdbbf03ed46bfc6253abf8b5bf63f56b5df3fb1f5b1bec813d8",
+    "shape": [
+      6,
+      2
+    ]
+  },
+  "explained_variance": {
+    "hex": "400c1d0f3f79b330",
+    "shape": [
+      2
+    ]
+  },
+  "input": {
+    "hex": "000000003f800000400000003f0000003f800000000000003f800000bf000000400000003fc00000000000003e800000bf8000003f0000003f0000003f8000003f000000bf8000003fc00000000000003fc0000040000000bf0000003f800000",
+    "shape": [
+      6,
+      4
+    ]
+  },
+  "mean": {
+    "hex": "3f2aaaab3f2aaaab3f4000003ec00000",
+    "shape": [
+      4
+    ]
+  },
+  "n_components": 2,
+  "note": "Sample covariance /(n-1). Sign: max-abs coordinate of each component is positive. Whitening matches sklearn PCA(whiten=True).",
+  "op": "pca",
+  "seed": 53
+}

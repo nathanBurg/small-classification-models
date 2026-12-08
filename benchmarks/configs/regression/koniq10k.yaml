@@ -1,0 +1,81 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: regression/koniq10k
+protocol: full
+dataset:
+  hf_id: chaofengc/IQA-PyTorch-Datasets
+  revision: f97c4f5dbdbdea7039bc9b80db808313347b1bef
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    validation: validation
+    test: test
+  license: 'card: cc-by-sa-4.0 KonIQ site database.mmsp-kn.de unreachable in Wave 1; paper: images selected
+    from YFCC100m with CC licenses allowing editing/redistribution. pyiqa repo card CC BY-SA 4.0 + disclaimer
+    to follow original terms.'
+  license_class: unknown
+  benchmark_only: true
+  columns:
+    input: img_name
+    label: mos
+    split: official_split
+  extra_files:
+  - repo: chaofengc/IQA-PyTorch-Datasets-metainfo
+    revision: 4ee2b4f85138bac8f875d61dc9b4c50e006f8466
+    path: meta_info_KonIQ10kDataset.csv
+  notes: 'Not a datasets-library dataset (tarball) -> needs a small loader (WS2). official_split is a
+    column in meta_info_KonIQ10kDataset.csv, not a Hugging Face split. Filter that column to train, val
+    (the validation role), and test (7,058 / 1,000 / 2,015; arXiv 1910.06180 section IV). split_map names
+    the SCM roles that filter produces. The frozen-feature baseline (Table V) is exactly SCM''s setting.'
+task:
+  type: regression
+  primary_metric: srocc
+  secondary_metrics: [plcc, rmse, spearman]
+encoders: [dinov2-small, dinov2-base, dinov3-vits16plus, siglip2-base]
+pending_encoders: [dinov3-vits16plus]
+sweep:
+  families: [ridge, svr, knn, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: KonCept512 (fine-tuned)
+  metric: srocc
+  value: 0.921
+  verified: true
+  source: arXiv 1910.06180 (KonIQ-10k) Table III (PLCC 0.937)
+  notes: fine-tuned InceptionResNetV2 @512x384
+- name: Frozen ImageNet InceptionResNetV2 features + GAP head @512x384
+  metric: srocc
+  value: 0.668
+  verified: true
+  source: arXiv 1910.06180 Table V (PLCC 0.719)
+  notes: frozen content features
+- name: Frozen ImageNet InceptionResNetV2 features + GAP head @1024x768
+  metric: srocc
+  value: 0.788
+  verified: true
+  source: arXiv 1910.06180 Table V (PLCC 0.824)
+  notes: frozen content features
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, knn]
+  tolerances: default
+report:
+  compare: [srocc, plcc, rmse, spearman, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes,
+    head_bytes]
+tiers:
+  full:
+    sampling: random
+    seed: 0
+    note: 10,073 images; official split 7,058 / 1,000 / 2,015 (paper §; 'official_split' column in pyiqa
+      metainfo CSV). Requires downloading the 6.35 GB tgz locally.
+    max_items: 10073

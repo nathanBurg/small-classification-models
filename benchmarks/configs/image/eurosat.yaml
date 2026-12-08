@@ -1,0 +1,91 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: image/eurosat
+protocol: full
+dataset:
+  hf_id: timm/eurosat-rgb
+  revision: b4e28552cd5f3932b6abc37eb20d3e84901ad728
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    validation: validation
+    test: test
+  license: 'card: mit MIT (github.com/phelber/EuroSAT README, verified) + Copernicus Sentinel data terms'
+  license_class: permissive
+  benchmark_only: false
+  config_name: default
+  columns:
+    input: image
+    label: label
+  notes: CLIP Table 9 used its own 10,000/5,000 sample; no split is shared with literature -> comparability
+    is approximate.
+task:
+  type: classification
+  primary_metric: accuracy
+  secondary_metrics: [macro_f1]
+encoders: [dinov2-small, dinov2-base, dinov3-vits16plus, siglip2-base]
+pending_encoders: [dinov3-vits16plus]
+sweep:
+  families: [logreg, linear_svc, svc, knn, ridge, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: CLIP ViT-B/16 linear probe
+  metric: accuracy
+  value: 0.971
+  verified: true
+  source: arXiv 2103.00020 (CLIP) Table 10 (EuroSAT)
+  notes: frozen features, logistic regression
+- name: CLIP ViT-B/16 zero-shot
+  metric: accuracy
+  value: 0.541
+  verified: true
+  source: arXiv 2103.00020 (CLIP) Table 11 (EuroSAT)
+  notes: zero-shot prompts
+- name: ResNet-50 fine-tuned (RGB)
+  metric: accuracy
+  value: 0.9857
+  verified: true
+  source: arXiv 1709.00029 (EuroSAT) Table IV
+  notes: fine-tuned, 80/20 split; different split from timm's
+- name: DINOv2 ViT-S/B linear probe
+  metric: accuracy
+  value: null
+  verified: false
+  source: UNVERIFIED (not in DINOv2 paper)
+  notes: UNVERIFIED — value intentionally null
+- name: DINOv3 Web ViT-7B on GEO-Bench m-eurosat
+  metric: accuracy
+  value: 0.97
+  verified: true
+  source: arXiv 2508.10104v1 (DINOv3) Table 18a
+  notes: GEO-Bench protocol; m-eurosat is a GEO-Bench subset, NOT comparable to full EuroSAT
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, logreg, linear_svc, knn]
+  tolerances: default
+report:
+  compare: [accuracy, macro_f1, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  smoke:
+    sampling: stratified
+    seed: 0
+    max_items:
+      train: 2000
+      validation: 1000
+      test: 1000
+    note: 2,000 train + 1,000 validation + 1,000 test; 92 MB download -> PR CI OK
+  full:
+    sampling: stratified
+    seed: 0
+    note: 16,200 / 5,400 / 5,400 (timm split; EuroSAT has no official split)
+    max_items: 27000

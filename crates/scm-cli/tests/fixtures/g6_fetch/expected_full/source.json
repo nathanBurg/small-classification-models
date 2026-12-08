@@ -1,0 +1,12 @@
+{
+  "hf_id": "timm/oxford-iiit-pet",
+  "revision": "089695c834a7deb60505b7cc506672db1c31a6aa",
+  "license": "cc-by-sa-4.0",
+  "license_name": "CC BY-SA 4.0",
+  "attribution": "O. M. Parkhi, A. Vedaldi, A. Zisserman, C. V. Jawahar, Cats and Dogs, CVPR 2012",
+  "n_images": 6,
+  "n_train": 4,
+  "n_test": 2,
+  "n_classes": 3,
+  "selection": "official"
+}

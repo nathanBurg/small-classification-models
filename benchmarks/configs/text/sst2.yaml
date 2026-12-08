@@ -1,0 +1,87 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: text/sst2
+protocol: full
+dataset:
+  hf_id: stanfordnlp/sst2
+  revision: 8d51e7e4887a4caaa95b3fbebbf53c0490b58bbb
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    test: validation
+  license: 'card: unknown not stated (card ''unknown''); SST from Socher et al. 2013'
+  license_class: unknown
+  benchmark_only: true
+  config_name: default
+  columns:
+    input: sentence
+    label: label
+  notes: 'HF ''test'' split has label -1 for all 1,821 rows (verified via datasets-server statistics:
+    no_label_proportion 1.0) -> use ''validation'' as test, as is standard. Report-only in
+    suites/m4_text_mteb.yaml: the cited numbers are full fine-tuning (arXiv 1906.08237 Table 5
+    and arXiv 1810.04805 Table 1), not a frozen MTEB logreg score. MTEB protocol for the gated
+    rows is 1.12.75 @ 5c73ae9079a07e31cc73c9c2a6aea3244ea971ce.'
+task:
+  type: classification
+  primary_metric: accuracy
+  secondary_metrics: [macro_f1]
+encoders: [minilm-l6, e5-small-v2, bge-small-en-v1.5]
+pending_encoders: [bge-small-en-v1.5]
+sweep:
+  families: [logreg, linear_svc, svc, knn, ridge, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: BERT-Large fine-tuned (dev)
+  metric: accuracy
+  value: 0.932
+  verified: true
+  source: arXiv 1906.08237 (XLNet) Table 5, BERT row, single-task dev
+  notes: full fine-tuning
+- name: XLNet-Large fine-tuned (dev)
+  metric: accuracy
+  value: 0.97
+  verified: true
+  source: arXiv 1906.08237 (XLNet) Table 5, single-task dev
+  notes: full fine-tuning
+- name: BERT-Base fine-tuned (GLUE test server)
+  metric: accuracy
+  value: 0.935
+  verified: true
+  source: arXiv 1810.04805 (BERT) Table 1
+  notes: full fine-tuning; hidden test labels; different split from ours
+- name: Small encoder frozen probe
+  metric: accuracy
+  value: null
+  verified: false
+  source: UNVERIFIED (SST-2 is not an MTEB English classification task)
+  notes: UNVERIFIED — value intentionally null
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, logreg, linear_svc, knn]
+  tolerances: default
+report:
+  compare: [accuracy, macro_f1, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  smoke:
+    sampling: stratified
+    seed: 0
+    max_items: 5872
+    note: 5,000 train subsample + 872 validation-as-test
+  full:
+    sampling: stratified
+    seed: 0
+    note: 67,349 phrases train / 872 validation-as-test
+    max_items: 70042
+fewshot:
+  k: [1, 5, 10, 50]
+  seeds: [0, 1, 2, 3, 4]

@@ -1,0 +1,63 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: text/ag_news
+protocol: full
+dataset:
+  hf_id: fancyzhx/ag_news
+  revision: eb185aade064a813bc0b7f42de02595523103ca4
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    test: test
+  license: 'card: unknown AG''s corpus: non-commercial activity only (dataset card, citing di.unipi.it/~gulli)'
+  license_class: non_commercial
+  benchmark_only: true
+  config_name: default
+  columns:
+    input: text
+    label: label
+  notes: 'Report-only in suites/m4_text_mteb.yaml. The cited number is full fine-tuning, arXiv 1906.08237 (XLNet) Table 4, not a frozen MTEB logreg score. MTEB protocol for the gated rows is 1.12.75 @ 5c73ae9079a07e31cc73c9c2a6aea3244ea971ce.'
+task:
+  type: classification
+  primary_metric: accuracy
+  secondary_metrics: [macro_f1]
+encoders: [minilm-l6, e5-small-v2, bge-small-en-v1.5]
+pending_encoders: [bge-small-en-v1.5]
+sweep:
+  families: [logreg, linear_svc, svc, knn, ridge, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: XLNet-Large fine-tuned
+  metric: accuracy
+  value: 0.9555
+  verified: true
+  source: arXiv 1906.08237 (XLNet) Table 4 (error 4.45)
+  notes: full fine-tuning; derived as 100 - error
+- name: Small encoder frozen probe
+  metric: accuracy
+  value: null
+  verified: false
+  source: UNVERIFIED (not an MTEB English task)
+  notes: UNVERIFIED — value intentionally null
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, logreg, linear_svc, knn]
+  tolerances: default
+report:
+  compare: [accuracy, macro_f1, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  full:
+    sampling: stratified
+    seed: 0
+    note: train subsampled to 50,000 stratified (seed 0) to respect the ~100k cap; official 7,600 test
+    max_items: 127600

@@ -1,0 +1,477 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/schemas/model_manifest.json",
+  "title": "ModelManifest",
+  "description": "Model artifact manifest",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "artifact_id",
+    "created_at",
+    "producer",
+    "portable",
+    "task",
+    "encoders",
+    "features",
+    "head",
+    "dataset",
+    "metrics",
+    "performance",
+    "inference"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "artifact_id": {
+      "type": "string",
+      "pattern": "^scm-model-[A-Z0-9]{26}$"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "producer": {
+      "type": "object",
+      "required": [
+        "name",
+        "version",
+        "runtime"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "python",
+            "rust"
+          ]
+        }
+      }
+    },
+    "portable": {
+      "type": "boolean"
+    },
+    "task": {
+      "$ref": "#/$defs/TaskSpec"
+    },
+    "encoders": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EncoderRef"
+      }
+    },
+    "features": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FeatureOp"
+      }
+    },
+    "head": {
+      "$ref": "#/$defs/HeadConfig"
+    },
+    "dataset": {
+      "$ref": "#/$defs/DatasetRef"
+    },
+    "metrics": {
+      "$ref": "#/$defs/MetricsBlock"
+    },
+    "performance": {
+      "$ref": "#/$defs/PerformanceBlock"
+    },
+    "inference": {
+      "$ref": "#/$defs/InferenceConfig"
+    },
+    "sweep": {
+      "$ref": "#/$defs/SweepRef"
+    },
+    "published": {
+      "$ref": "#/$defs/PublishedInfo"
+    }
+  },
+  "$defs": {
+    "TaskSpec": {
+      "type": "object",
+      "required": [
+        "type",
+        "target"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "classification",
+            "regression",
+            "reranking",
+            "relevance_scoring",
+            "quality_scoring",
+            "anomaly_detection",
+            "similarity"
+          ]
+        },
+        "target": {
+          "type": "string"
+        },
+        "classes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "query_column": {
+          "type": "string"
+        },
+        "relevance_column": {
+          "type": "string"
+        },
+        "left_column": {
+          "type": "string"
+        },
+        "right_column": {
+          "type": "string"
+        },
+        "primary_metric": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "EncoderRef": {
+      "type": "object",
+      "required": [
+        "name",
+        "fingerprint",
+        "model_id",
+        "revision",
+        "pooling",
+        "dim",
+        "license"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "pooling": {
+          "type": "string",
+          "enum": [
+            "cls",
+            "mean",
+            "cls+mean",
+            "pooler",
+            "last4",
+            "gap"
+          ]
+        },
+        "dim": {
+          "type": "integer"
+        },
+        "license": {
+          "type": "string"
+        },
+        "gated": {
+          "type": "boolean",
+          "default": false
+        },
+        "state": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["format", "schema_version", "files"],
+          "properties": {
+            "format": {"const": "scm-tabular-ops"},
+            "schema_version": {"const": 1},
+            "files": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "string", "pattern": "^[a-f0-9]{64}$"}}
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "FeatureOp": {
+      "type": "object",
+      "required": [
+        "op"
+      ],
+      "properties": {
+        "op": {
+          "type": "string"
+        },
+        "n_components": {
+          "type": "integer"
+        },
+        "whiten": {
+          "type": "boolean"
+        },
+        "tensors": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "HeadConfig": {
+      "type": "object",
+      "required": [
+        "family",
+        "layout",
+        "params",
+        "file",
+        "sha256"
+      ],
+      "properties": {
+        "family": {
+          "type": "string",
+          "enum": [
+            "svc",
+            "svr",
+            "linear_svc",
+            "linear_svr",
+            "logreg",
+            "ridge",
+            "rf",
+            "xgboost",
+            "lightgbm",
+            "knn",
+            "mlp",
+            "prototype"
+          ]
+        },
+        "layout": {
+          "type": "string",
+          "enum": [
+            "linear",
+            "kernel_svm",
+            "knn",
+            "prototype",
+            "mlp",
+            "trees",
+            "lightgbm"
+          ]
+        },
+        "params": {
+          "type": "object",
+          "description": "Free-form parameter map"
+        },
+        "decision": {
+          "type": "string"
+        },
+        "output": {
+          "type": "string"
+        },
+        "calibration": {
+          "type": "object",
+          "required": [
+            "method",
+            "tensors"
+          ],
+          "properties": {
+            "method": {
+              "type": "string"
+            },
+            "tensors": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "kernel_svm_tensors": {
+          "type": "object",
+          "properties": {
+            "support_vectors": {
+              "type": "string",
+              "default": "support_vectors"
+            },
+            "dual_coef": {
+              "type": "string",
+              "default": "dual_coef"
+            },
+            "intercept": {
+              "type": "string",
+              "default": "intercept"
+            },
+            "n_support": {
+              "type": "string",
+              "default": "n_support"
+            },
+            "prob_a": {
+              "type": "string"
+            },
+            "prob_b": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "file": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "DatasetRef": {
+      "type": "object",
+      "required": [
+        "name",
+        "version",
+        "n_train"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "n_train": {
+          "type": "integer"
+        },
+        "n_val": {
+          "type": "integer"
+        },
+        "split": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "MetricsBlock": {
+      "type": "object",
+      "required": [
+        "primary",
+        "val"
+      ],
+      "properties": {
+        "primary": {
+          "type": "string"
+        },
+        "val": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "PerformanceBlock": {
+      "type": "object",
+      "required": [
+        "head_bytes",
+        "head_ms_p50"
+      ],
+      "properties": {
+        "head_bytes": {
+          "type": "integer"
+        },
+        "head_ms_p50": {
+          "type": "number"
+        },
+        "head_ms_p95": {
+          "type": "number"
+        },
+        "encoder_ms_p50": {
+          "type": "number"
+        },
+        "encoder_ms_p95": {
+          "type": "number"
+        },
+        "runtime": {
+          "type": "string"
+        },
+        "hardware_profile": {
+          "type": "string"
+        },
+        "threads": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "InferenceConfig": {
+      "type": "object",
+      "required": [
+        "modes",
+        "input_modality"
+      ],
+      "properties": {
+        "modes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "input_modality": {
+          "type": "string"
+        },
+        "devices_tested": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SweepRef": {
+      "type": "object",
+      "required": [
+        "sweep_id",
+        "trial_id"
+      ],
+      "properties": {
+        "sweep_id": {
+          "type": "string"
+        },
+        "trial_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PublishedInfo": {
+      "type": "object",
+      "required": [
+        "repo",
+        "revision"
+      ],
+      "properties": {
+        "repo": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "private": {
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

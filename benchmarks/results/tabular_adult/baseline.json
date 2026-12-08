@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "config_id": "tabular/adult",
+  "source": {
+    "kind": "python_scm_sweep",
+    "commit": "4b912e2b1ddaf09aa9d35892b5832d7b2c9a4b7e",
+    "finished_at": "2026-11-16T17:47:28+00:00",
+    "execution": "box CPU (8 vCPU x86_64), no Modal",
+    "wall_s": 2014.4,
+    "hf_id": "scikit-learn/adult-census-income",
+    "revision": "fbeef6ec0e6fd88a5028b94683144000a6b380d5",
+    "split": "fixed stratified 80/20 split of the mirror's single train split, seed 0 (config note)",
+    "n_train": 26028,
+    "n_test": 6507,
+    "encoder": "tabular-passthrough (one-hot categoricals + standardize numerics, fit on train rows only)",
+    "protocol": "SCM sweep: 5-fold CV on train, best-by-CV accuracy, that trial's holdout (refit on full train) scored on test",
+    "n_trials": 12,
+    "stop_reason": "time_budget"
+  },
+  "task": "classification",
+  "primary_metric": "accuracy",
+  "tolerance_pt": 1.0,
+  "best": {
+    "family": "lightgbm",
+    "cv": 0.8737895497067412,
+    "test": 0.8729061011218687
+  },
+  "families": {
+    "logreg": {
+      "cv": 0.851160011558377,
+      "test": 0.8526202551098817,
+      "params": {
+        "C": 1.0,
+        "max_iter": 1000
+      }
+    },
+    "ridge": {
+      "cv": 0.8385966905104322,
+      "test": 0.8400184416781927,
+      "params": {
+        "alpha": 10.0
+      }
+    },
+    "linear_svc": {
+      "cv": 0.8514674747197407,
+      "test": 0.8516981712002459,
+      "params": {
+        "C": 0.1
+      }
+    },
+    "knn": {
+      "cv": 0.8420927600348819,
+      "test": 0.8381742738589212,
+      "params": {
+        "n_neighbors": 15
+      }
+    },
+    "lightgbm": {
+      "cv": 0.8737895497067412,
+      "test": 0.8729061011218687,
+      "params": {
+        "learning_rate": 0.05,
+        "min_child_samples": 20,
+        "n_estimators": 300,
+        "num_leaves": 31
+      }
+    },
+    "mlp": {
+      "cv": 0.8493543288373019,
+      "test": 0.8529276164130936,
+      "params": {
+        "epochs": 200,
+        "hidden": 256,
+        "lr": 0.2
+      }
+    }
+  },
+  "runnable": "tabular",
+  "skip_reason": null
+}

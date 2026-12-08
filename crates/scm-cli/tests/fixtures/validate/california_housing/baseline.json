@@ -1,0 +1,1 @@
+{"config_id":"regression/california_housing","task":"regression","primary_metric":"rmse","best":{"cv":2.0}}

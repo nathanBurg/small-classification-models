@@ -1,0 +1,1 @@
+{"config_id":"tabular/adult","task":"classification","primary_metric":"accuracy","best":{"cv":0.8}}

@@ -1,0 +1,95 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: multimodal/mm_imdb
+protocol: full
+dataset:
+  hf_id: zera09/mm-imdb
+  revision: 9ffef18ddf12a166151691df7f7ab78bc8bd993b
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    validation: dev
+    test: test
+  license: IMDb-derived plots and posters (Arevalo et al. 2017). IMDb terms are non-commercial.
+  license_class: non_commercial
+  benchmark_only: true
+  config_name: default
+  columns:
+    input: [plot, poster]
+    label: genres
+  notes: >-
+    Unpacked source is the Arevalo release, originally
+    http://lisi1.unal.edu.co/mmimdb/mmimdb.tar.gz, mirrored at
+    https://archive.org/download/mmimdb/mmimdb.tar.gz
+    (8693248518 bytes, md5 38e154264b3771f70840c6cb5f170a93,
+    sha1 6b7e3ce72c8e62ff151d3ccdd5a6653dcffd144b,
+    sha256 7facb412f84e8e707cf5c15bb58e4cf3ac12d33e6e944e1bdefebada1259a253).
+    Join dataset/{id}.json plot and genres to dataset/{id}.jpeg by id.
+    split.json is the official train/dev/test split. The join must be 25959
+    items with both a plot and a poster. Genres are multi-label; task.type
+    stays classification because the contract has no multilabel value.
+    hf_id is the Hub text mirror the schema requires. The joiner does not
+    read that repo or pranavmr/MM-IMDb.
+task:
+  type: classification
+  primary_metric: macro_f1
+  secondary_metrics: [micro_f1]
+encoders: [siglip2-base, dinov2-small+minilm-l6]
+sweep:
+  families: [logreg, ridge, knn, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: MMBT
+  metric: macro_f1
+  value: 0.616
+  verified: true
+  source: arXiv 1909.02950 (MMBT) Table 3 (macro/micro 61.6/66.8)
+  notes: fine-tuned
+- name: GMU (original paper)
+  metric: macro_f1
+  value: 0.541
+  verified: true
+  source: arXiv 1702.01992 (Arevalo et al.) Table 2 (macro 0.541, micro 0.630)
+  notes: trained; MMBT Table 3 lists GMU as 51.4/63.0
+- name: Text-only BERT
+  metric: macro_f1
+  value: 0.599
+  verified: true
+  source: arXiv 1909.02950 Table 3
+  notes: fine-tuned
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, logreg]
+  tolerances: default
+report:
+  compare: [macro_f1, micro_f1, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  smoke:
+    sampling: random
+    seed: 0
+    max_items:
+      train: 200
+      validation: 50
+      test: 100
+    note: >-
+      sampling stays random because the schema has no genre-first value. Seed 0
+      walks GENRES and keeps the first unseen item for each genre, then fills
+      the rest at random. The runner reads the unpacked archive, not the Hub.
+      Not a benchmark result.
+  full:
+    sampling: stratified
+    seed: 0
+    note: >-
+      Official split.json from the unpacked release: train 15,552 / dev 2,608 /
+      test 7,799. Join is 25,959 items with both a plot and a poster.
+    max_items: 25959

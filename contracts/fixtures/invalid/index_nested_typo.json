@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "shards": {
+    "part-01ARZ3NDEKTSV4RRFFQ69G5FAV.safetensors": {
+      "count": 2,
+      "counnt": 2
+    }
+  }
+}

@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/schemas/metrics_registry.json",
+  "title": "MetricsRegistry",
+  "description": "Canonical metric registry document (contracts/metrics.json). schema_version is exactly 1. needs_proba means the metric requires class probabilities (each row sums to 1); hard labels and raw decision scores are not enough. needs_scores means the metric requires continuous scores or a ranking rather than hard labels. When both are true, probabilities are required: unbounded decision scores do not qualify. Multiclass ROC AUC (roc_auc one-vs-rest and roc_auc_ovo) sets needs_proba. Binary roc_auc, top_k_accuracy, ranking metrics, auroc, and spearman set needs_scores.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "metrics",
+    "system_metrics",
+    "optimize_for_aliases",
+    "default_primary"
+  ],
+  "properties": {
+    "$schema": { "type": "string", "minLength": 1 },
+    "$id": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "description": { "type": "string", "minLength": 1 },
+    "schema_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Document version. Exactly 1. Required; there is no default."
+    },
+    "metrics": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/metric" }
+    },
+    "system_metrics": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/system_metric" }
+    },
+    "optimize_for_aliases": {
+      "type": "object",
+      "propertyNames": { "type": "string", "minLength": 1 },
+      "additionalProperties": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1 },
+        "minItems": 1
+      }
+    },
+    "default_primary": { "$ref": "#/$defs/default_primary" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "task": {
+      "type": "string",
+      "enum": [
+        "classification",
+        "regression",
+        "reranking",
+        "relevance_scoring",
+        "quality_scoring",
+        "anomaly_detection",
+        "similarity"
+      ]
+    },
+    "direction": { "type": "string", "enum": ["maximize", "minimize"] },
+    "range_endpoint": {
+      "type": ["number", "null"],
+      "description": "Finite number or null when that side is unbounded. NaN and Infinity are not allowed."
+    },
+    "needs_proba": {
+      "type": "boolean",
+      "description": "True when the metric requires class probabilities (each row sums to 1). Hard labels and raw decision scores are not accepted. Multiclass ROC AUC sets this."
+    },
+    "needs_scores": {
+      "type": "boolean",
+      "description": "True when the metric requires continuous scores or a ranking rather than hard labels. When needs_proba is also true, probabilities are required."
+    },
+    "metric": {
+      "type": "object",
+      "required": ["name", "tasks", "direction", "range", "needs_proba", "needs_scores"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "tasks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/task" },
+          "minItems": 1
+        },
+        "direction": { "$ref": "#/$defs/direction" },
+        "range": {
+          "description": "Required [low, high] pair. An endpoint is null when that side is unbounded. Endpoints are finite numbers: NaN and Infinity are not allowed.",
+          "type": "array",
+          "prefixItems": [
+            { "$ref": "#/$defs/range_endpoint" },
+            { "$ref": "#/$defs/range_endpoint" }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "needs_proba": { "$ref": "#/$defs/needs_proba" },
+        "needs_scores": { "$ref": "#/$defs/needs_scores" },
+        "description": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "system_metric": {
+      "type": "object",
+      "required": ["name", "direction", "unit", "needs_proba", "needs_scores"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "direction": { "$ref": "#/$defs/direction" },
+        "unit": { "type": "string", "minLength": 1 },
+        "needs_proba": { "$ref": "#/$defs/needs_proba" },
+        "needs_scores": { "$ref": "#/$defs/needs_scores" },
+        "description": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "default_primary": {
+      "type": "object",
+      "required": [
+        "classification",
+        "regression",
+        "reranking",
+        "relevance_scoring",
+        "quality_scoring",
+        "anomaly_detection",
+        "similarity"
+      ],
+      "properties": {
+        "classification": { "type": "string", "minLength": 1 },
+        "regression": { "type": "string", "minLength": 1 },
+        "reranking": { "type": "string", "minLength": 1 },
+        "relevance_scoring": { "type": "string", "minLength": 1 },
+        "quality_scoring": { "type": "string", "minLength": 1 },
+        "anomaly_detection": { "type": "string", "minLength": 1 },
+        "similarity": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

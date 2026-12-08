@@ -1,0 +1,44 @@
+{
+  "manifest_version": 1,
+  "encoder": "clap-htsat",
+  "model_id": "laion/clap-htsat-unfused",
+  "revision": "8fa0f1c6d0433df6e97c127f64b2a1d6c0dcda8a",
+  "encoder_fingerprint": "dd576b93bd4c0f72e58f2246c4e5c78ca13d982f133267bcb001fdba1c450ad0",
+  "generator": {
+    "torch": "2.15.0+cpu",
+    "transformers": "5.25.1",
+    "numpy": "2.5.5"
+  },
+  "items": [
+    {
+      "item_id": "sine",
+      "raw_input_path": "sine.wav",
+      "input_features_path": "sine.safetensors",
+      "reference_embedding_path": "sine.safetensors",
+      "sha256": {
+        "raw": "0109d690552b5bffa62ea9ca7078b8aff0ac8009f34a76a7e8190473dbee2add",
+        "tensors": "c563165f9d9758f88461f19fc9b5c51da9b5fdf6733b44ae45b61e2a23beacba"
+      }
+    },
+    {
+      "item_id": "noise",
+      "raw_input_path": "noise.wav",
+      "input_features_path": "noise.safetensors",
+      "reference_embedding_path": "noise.safetensors",
+      "sha256": {
+        "raw": "de7bfebc28ec84b71ddf51831dc11684bd83bba28f9136d674148b8356c7f394",
+        "tensors": "91bdb8bacaa3ece6332c8f15cd934b115fa9f16622a8b92a59d236139c6db332"
+      }
+    },
+    {
+      "item_id": "long-chirp",
+      "raw_input_path": "long-chirp.wav",
+      "input_features_path": "long-chirp.safetensors",
+      "reference_embedding_path": "long-chirp.safetensors",
+      "sha256": {
+        "raw": "6c37c52d0a503ee26127e58e0a02f7e97adf08c9868772b940957a10abbbae17",
+        "tensors": "8940df7479033a01a4aa4d7c03613b0caf612d98a0227b1326afa38be516c54e"
+      }
+    }
+  ]
+}

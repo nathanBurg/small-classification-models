@@ -1,0 +1,36 @@
+{
+  "encoding": "ieee754-binary32-hex",
+  "expected": {
+    "hex": "3fc00000402000004080000041000000",
+    "shape": [
+      2,
+      2
+    ]
+  },
+  "expected_labels": [
+    0,
+    1
+  ],
+  "input": {
+    "hex": "000000000000000040000000408000004080000040c000004080000041000000",
+    "shape": [
+      4,
+      2
+    ]
+  },
+  "labels": [
+    0,
+    0,
+    0,
+    1
+  ],
+  "note": "Label 0 stratum means [0, 0] and [3, 5] average to [1.5, 2.5], not the micro mean.",
+  "op": "stratified_means",
+  "seed": 53,
+  "strata": [
+    0,
+    1,
+    1,
+    2
+  ]
+}

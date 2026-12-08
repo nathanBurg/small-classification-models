@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "name": "invalid-video-preprocess",
+  "modality": "image",
+  "model_id": "test/model",
+  "revision": "abc123",
+  "pooling": "pooler",
+  "dim": 384,
+  "dtype": "float32",
+  "preprocess": {
+    "kind": "video"
+  },
+  "backends": ["transformers"],
+  "license": "apache-2.0"
+}

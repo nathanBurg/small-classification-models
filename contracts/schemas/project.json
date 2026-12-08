@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/schemas/project.json",
+  "title": "ProjectConfig",
+  "description": "SCM project configuration (scm.yaml)",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "project"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "runtime": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "python",
+        "rust"
+      ],
+      "default": "auto"
+    },
+    "project": {
+      "type": "string"
+    },
+    "dataset": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "folder",
+            "csv",
+            "parquet",
+            "jsonl",
+            "hf"
+          ]
+        },
+        "task": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "embed": {
+      "type": "object",
+      "properties": {
+        "encoders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pooling": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "device": {
+          "type": "string",
+          "default": "auto"
+        }
+      },
+      "additionalProperties": false
+    },
+    "features": {
+      "type": "object",
+      "properties": {
+        "normalize": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pca": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "integer"
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "sweep": {
+      "type": "object",
+      "properties": {
+        "families": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "search": {
+          "type": "string"
+        },
+        "budget": {
+          "type": "object",
+          "properties": {
+            "max_trials": {
+              "type": "integer"
+            },
+            "max_minutes": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        },
+        "backends": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "optimize_for": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "export": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "onnx": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "compute": {
+      "type": "object",
+      "properties": {
+        "max_threads": {
+          "type": "integer"
+        },
+        "max_memory": {
+          "type": "string"
+        },
+        "time_budget": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

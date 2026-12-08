@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/schemas/_placeholders/hardware_profile.json",
+  "title": "HardwareProfile (PLACEHOLDER)",
+  "description": "PLACEHOLDER: Schema owned by WS4 (Evaluation). Add to contracts/ in WS4's first PR (V6).",
+  "_owner": "WS4",
+  "_status": "placeholder",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer"
+    },
+    "profile_id": {
+      "type": "string",
+      "description": "Auto-generated profile ID"
+    },
+    "cpu": {
+      "type": "object",
+      "description": "Unspecified CPU map. Owned by WS4."
+    },
+    "memory_gb": {
+      "type": "number"
+    },
+    "gpu": {
+      "type": "object",
+      "description": "Unspecified GPU map. Owned by WS4."
+    },
+    "os": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

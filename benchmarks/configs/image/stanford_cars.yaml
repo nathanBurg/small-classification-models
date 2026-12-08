@@ -1,0 +1,98 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: image/stanford_cars
+protocol: full
+dataset:
+  hf_id: tanganke/stanford_cars
+  revision: 9abf6cf7d6dfa7b95152a0d6e791ea9435b47a40
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    test: test
+  license: 'Original host https://ai.stanford.edu/~jkrause/cars/car_dataset.html no longer serves the
+    dataset (228-byte response on 2026-10-18); historical terms: non-commercial research (ImageNet-style).
+    HF card has no license.'
+  license_class: research_only
+  benchmark_only: true
+  config_name: default
+  columns:
+    input: image
+    label: label
+  notes: 'AVAILABILITY RISK: upstream is gone; we depend on an unofficial mirror (tanganke, 25k downloads).
+    Donghyun99/Stanford-Cars is 1 image short per split (8,143/8,040) — rejected.'
+task:
+  type: classification
+  primary_metric: accuracy
+  secondary_metrics: [macro_f1]
+encoders: [dinov2-small, dinov2-base, dinov3-vits16plus, siglip2-base]
+pending_encoders: [dinov3-vits16plus]
+sweep:
+  families: [logreg, linear_svc, svc, knn, ridge, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: DINOv2 ViT-S/14 linear probe
+  metric: accuracy
+  value: 0.816
+  verified: true
+  source: arXiv 2304.07193 (DINOv2, TMLR 01/2024) Table 8 (Cars)
+  notes: frozen CLS features, sklearn LogisticRegression L-BFGS, Chen et al. 2020 protocol
+- name: DINOv2 ViT-B/14 linear probe
+  metric: accuracy
+  value: 0.882
+  verified: true
+  source: arXiv 2304.07193 (DINOv2, TMLR 01/2024) Table 8 (Cars)
+  notes: frozen CLS features, sklearn LogisticRegression L-BFGS, Chen et al. 2020 protocol
+- name: DINOv3 ViT-7B/16 linear probe
+  metric: accuracy
+  value: 0.95
+  verified: true
+  source: arXiv 2508.10104v1 (DINOv3) Table 22 (Cars)
+  notes: frozen features, sklearn LogisticRegression L-BFGS at 512px (1024 patch tokens); Only the 7B
+    teacher has per-dataset Fine-S numbers; distilled ViT-S/S+/B per-dataset numbers are NOT reported
+    in the paper (UNVERIFIED -> null).
+- name: DINOv3 ViT-S/16 (distilled) linear probe
+  metric: accuracy
+  value: null
+  verified: false
+  source: arXiv 2508.10104v1 (DINOv3) (not reported per dataset)
+  notes: 'UNVERIFIED — value intentionally null; UNVERIFIED: not reported'
+- name: CLIP ViT-B/16 linear probe
+  metric: accuracy
+  value: 0.867
+  verified: true
+  source: arXiv 2103.00020 (CLIP) Table 10 (Cars)
+  notes: frozen features, logistic regression
+- name: CLIP ViT-B/16 zero-shot
+  metric: accuracy
+  value: 0.656
+  verified: true
+  source: arXiv 2103.00020 (CLIP) Table 11 (Cars)
+  notes: zero-shot prompts
+- name: Fine-tuned SOTA
+  metric: accuracy
+  value: null
+  verified: false
+  source: UNVERIFIED
+  notes: UNVERIFIED — value intentionally null
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, logreg, linear_svc, knn]
+  tolerances: default
+report:
+  compare: [accuracy, macro_f1, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  full:
+    sampling: stratified
+    seed: 0
+    note: official 8,144 train / 8,041 test (counts match CLIP Table 9); ignore the extra corruption splits
+    max_items: 16185

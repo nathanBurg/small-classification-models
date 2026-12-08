@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "artifact_id": "scm-model-01M6AVK35VQT4323BXNMK3S37K",
+  "created_at": "2026-01-15T12:00:00Z",
+  "producer": {
+    "name": "scm",
+    "version": "0.1.0",
+    "runtime": "python"
+  },
+  "portable": true,
+  "task": {
+    "type": "regression",
+    "target": "y",
+    "primary_metric": "rmse"
+  },
+  "encoders": [
+    {
+      "name": "synthetic",
+      "fingerprint": "43f778caee308e8f7052d76dec4a96451727f1eb5354b9b89531ae1ef468baeb",
+      "model_id": "scm/synthetic",
+      "revision": "synthetic-0",
+      "pooling": "mean",
+      "dim": 8,
+      "license": "apache-2.0",
+      "gated": false
+    }
+  ],
+  "features": [
+    {
+      "op": "select",
+      "n_components": 4,
+      "tensors": {
+        "columns": "select.0.columns"
+      }
+    }
+  ],
+  "head": {
+    "family": "linear_svr",
+    "layout": "linear",
+    "params": {
+      "C": 1.0
+    },
+    "file": "head.safetensors",
+    "sha256": "4b5701254892f105282038c533d7ab61b7042f64ec7d43851c9caa0c8e6bfc49"
+  },
+  "dataset": {
+    "name": "synthetic",
+    "version": "sha256:619a980f126e0052a6b2a3c18c0c7480bd0c2d21eafea1ac815cd91676a099c0",
+    "n_train": 30
+  },
+  "metrics": {
+    "primary": "rmse",
+    "val": {
+      "mse": 1037.198996979135,
+      "rmse": 30.41953055233752,
+      "mae": 25.741782440081753,
+      "r2": 0.07186000196810076
+    }
+  },
+  "performance": {
+    "head_bytes": 420,
+    "head_ms_p50": 0.05627249998951811,
+    "head_ms_p95": 0.07881765005208763,
+    "runtime": "python"
+  },
+  "inference": {
+    "modes": [
+      "embedding",
+      "raw"
+    ],
+    "input_modality": "tabular",
+    "devices_tested": [
+      "cpu"
+    ]
+  },
+  "sweep": {
+    "sweep_id": "linear_svr",
+    "trial_id": "t-0000"
+  }
+}

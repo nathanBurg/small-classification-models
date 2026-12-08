@@ -1,0 +1,319 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/schemas/trial_result.json",
+  "title": "TrialResult",
+  "description": "Result of a single sweep trial",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "trial_id",
+    "status",
+    "config",
+    "config_hash",
+    "seed",
+    "runtime"
+  ],
+  "additionalProperties": false,
+  "dependentSchemas": {
+    "cv_metrics_n_folds": {
+      "required": ["cv_metrics"],
+      "properties": {
+        "cv_metrics": {
+          "type": "object"
+        }
+      }
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "trial_id": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "failed",
+        "pruned",
+        "timeout",
+        "cancelled"
+      ]
+    },
+    "config": {
+      "$ref": "#/$defs/TrialConfig"
+    },
+    "config_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "SHA-256 of JCS(config) (S4)"
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "cv": {
+      "type": "object",
+      "properties": {
+        "splits": {
+          "type": "string",
+          "description": "Name of split set at splits/<name>.parquet (S5)"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "splits"
+      ],
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "max_threads": {
+          "type": "integer"
+        },
+        "max_memory_mb": {
+          "type": "integer"
+        },
+        "time_limit_seconds": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "encoder_fingerprints": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "description": "Fingerprints of encoders used (S6)"
+    },
+    "cv_metrics": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cv_metrics_std": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cv_metrics_n_folds": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "description": "Folds where each metric was defined (D45). Optional; omitting it means full coverage or unknown. Explicit null is invalid. Values are integers from 1 through 2147483647 (2^31-1, the same cap as splits k) and keys are non-empty. When this field is present, even as {}, cv_metrics must be present and must be an object; null does not count. Keys must be a subset of that object (a metric with coverage 0 is omitted from both). JSON Schema enforces the presence and object rules. Pydantic and serde enforce those and the key subset."
+    },
+    "holdout_metrics": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "May be null if no holdout set"
+    },
+    "head_bytes": {
+      "type": "integer"
+    },
+    "artifact_bytes": {
+      "type": "integer"
+    },
+    "head_ms_p50": {
+      "type": "number"
+    },
+    "head_ms_p95": {
+      "type": "number"
+    },
+    "encoder_ms_p50": {
+      "type": "number"
+    },
+    "encoder_ms_p95": {
+      "type": "number"
+    },
+    "hardware_profile": {
+      "type": "string"
+    },
+    "peak_rss_mb": {
+      "type": "number"
+    },
+    "fit_seconds": {
+      "type": "number"
+    },
+    "runtime": {
+      "type": "string",
+      "enum": [
+        "python",
+        "rust"
+      ]
+    },
+    "error": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Error message if status is failed"
+    }
+  },
+  "$defs": {
+    "TrialConfig": {
+      "type": "object",
+      "required": [
+        "features",
+        "family",
+        "backend",
+        "params"
+      ],
+      "properties": {
+        "features": {
+          "$ref": "#/$defs/FeatureConfig"
+        },
+        "family": {
+          "type": "string",
+          "enum": [
+            "svc",
+            "svr",
+            "linear_svc",
+            "linear_svr",
+            "logreg",
+            "ridge",
+            "rf",
+            "xgboost",
+            "lightgbm",
+            "knn",
+            "mlp",
+            "prototype"
+          ]
+        },
+        "backend": {
+          "type": "string",
+          "enum": [
+            "sklearn",
+            "lightgbm",
+            "xgboost",
+            "rust"
+          ]
+        },
+        "params": {
+          "type": "object",
+          "description": "Free-form parameter map"
+        }
+      },
+      "additionalProperties": false
+    },
+    "FeatureConfig": {
+      "type": "object",
+      "required": [
+        "encoders"
+      ],
+      "properties": {
+        "encoders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "encoder_id",
+              "pooling"
+            ],
+            "properties": {
+              "encoder_id": {
+                "type": "string"
+              },
+              "pooling": {
+                "type": "string",
+                "enum": [
+                  "cls",
+                  "mean",
+                  "cls+mean",
+                  "pooler",
+                  "last4",
+                  "gap"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 1
+        },
+        "fusion": {
+          "type": "string",
+          "enum": [
+            "none",
+            "concat",
+            "weighted_concat",
+            "average"
+          ],
+          "default": "none"
+        },
+        "ops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FeatureOp"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false
+    },
+    "FeatureOp": {
+      "type": "object",
+      "required": [
+        "op"
+      ],
+      "properties": {
+        "op": {
+          "type": "string"
+        },
+        "n_components": {
+          "type": "integer"
+        },
+        "whiten": {
+          "type": "boolean"
+        },
+        "tensors": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

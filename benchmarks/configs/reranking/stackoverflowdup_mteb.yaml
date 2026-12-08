@@ -1,0 +1,71 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: reranking/stackoverflowdup_mteb
+protocol: mteb
+dataset:
+  hf_id: mteb/stackoverflowdupquestions-reranking
+  revision: e185fbe320c72810689fc5848eb6114e1ef5ec69
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    test: test
+  license: Stack Exchange data dump (CC BY-SA) — not re-checked
+  license_class: permissive
+  benchmark_only: false
+  config_name: default
+  columns:
+    input: [query, positive, negative]
+    label: (lists)
+  notes: 'MTEB reranking protocol, reported separately from a trained probe: zero-shot cosine MAP.'
+task:
+  type: reranking
+  primary_metric: map
+  secondary_metrics: [mrr, ndcg@10, mrr@10]
+encoders: [minilm-l6, e5-small-v2, bge-small-en-v1.5]
+pending_encoders: [bge-small-en-v1.5]
+sweep:
+  families: [ridge, lightgbm_lambdarank, logreg]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: all-MiniLM-L6-v2 (MTEB reranking zero-shot cosine MAP)
+  metric: map
+  value: 0.5077
+  verified: true
+  source: MTEB results repo github.com/embeddings-benchmark/results results/sentence-transformers__all-MiniLM-L6-v2/8b3219a92973c328a8e22fadcfa821b5dc75636a/StackOverflowDupQuestions.json
+    (mteb 1.12.75)
+  notes: MTEB reranking zero-shot cosine MAP
+- name: e5-small-v2 (MTEB reranking zero-shot cosine MAP)
+  metric: map
+  value: 0.4993
+  verified: true
+  source: https://github.com/embeddings-benchmark/results/blob/6dc609bacf737ea0ddb3799008116f775df12eda/results/intfloat__e5-small-v2/external/StackOverflowDupQuestions.json
+  notes: MTEB reranking zero-shot cosine MAP
+- name: bge-small-en-v1.5 (MTEB reranking zero-shot cosine MAP)
+  metric: map
+  value: 0.5364
+  verified: true
+  source: https://github.com/embeddings-benchmark/results/blob/6dc609bacf737ea0ddb3799008116f775df12eda/results/BAAI__bge-small-en-v1.5/external/StackOverflowDupQuestions.json
+  notes: MTEB reranking zero-shot cosine MAP
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge]
+  tolerances: default
+report:
+  compare: [map, mrr, ndcg@10, mrr@10, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes,
+    head_bytes]
+tiers:
+  full:
+    sampling: random
+    seed: 0
+    note: 19,847 train / 2,992 test queries
+    max_items: 22839

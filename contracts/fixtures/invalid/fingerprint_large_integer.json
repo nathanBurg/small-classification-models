@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Invalid fixture: integer exceeds safe JSON range (2^53)",
+  "reason": "Integers > 2^53 cannot be precisely represented in JSON and must be rejected",
+  "input": {
+    "x": 9007199254740993
+  }
+}

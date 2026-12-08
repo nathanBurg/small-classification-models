@@ -1,0 +1,99 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: audio/speech_commands_v2
+protocol: full
+dataset:
+  hf_id: pollen-robotics/speech-commands-v0.02
+  revision: 278418261b4161f6603e06431fa05f9416aaee99
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    validation: validation
+    test: test
+  license: 'card: cc-by-4.0 CC BY 4.0 (Warden 2018; card + TFDS catalog)'
+  license_class: permissive
+  benchmark_only: false
+  config_name: default
+  columns:
+    input: audio
+    label: label
+  notes: 'Research status: replaced_mirror. google/speech_commands is a loading script (viewer: ''Cannot
+    get the config names'') -> rejected for recent `datasets`. Mirror has no ClassLabel; label is a string
+    column. Frozen CLAP is weak on KWS (37%) — good stress test; include wav2vec2.'
+task:
+  type: classification
+  primary_metric: accuracy
+  secondary_metrics: [macro_f1]
+encoders: [clap-htsat, wav2vec2-base]
+pending_encoders: [wav2vec2-base]
+sweep:
+  families: [logreg, linear_svc, svc, knn, ridge, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: AST-S (35 classes)
+  metric: accuracy
+  value: 0.9811
+  verified: true
+  source: arXiv 2104.01778 (AST) Table 7
+  notes: trained, no extra data
+- name: HTS-AT
+  metric: accuracy
+  value: 0.98
+  verified: true
+  source: arXiv 2202.00874 Table 2
+  notes: fine-tuned
+- name: MS-CLAP frozen features (CLAP S)
+  metric: accuracy
+  value: 0.3708
+  verified: true
+  source: arXiv 2206.04769 Table 6 ('Speech Comm.')
+  notes: frozen features; label-set variant not stated in table
+- name: Wav2Vec2 frozen features
+  metric: accuracy
+  value: 0.8785
+  verified: true
+  source: arXiv 2206.04769 Table 6
+  notes: frozen features; label-set variant not stated in table
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, logreg, linear_svc, knn]
+  tolerances: default
+report:
+  compare: [accuracy, macro_f1, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  smoke:
+    sampling: stratified
+    seed: 0
+    max_items: 2400
+    note: ~1,400 + ~1,000 stratified; 3.3 GB download -> nightly
+  nightly:
+    sampling: stratified
+    seed: 0
+    note: official 84,849 / 9,981 / 11,005. The 3.3 GB download is nightly, not PR CI.
+    max_items: 105835
+  full:
+    sampling: stratified
+    seed: 0
+    max_items:
+      train: {per_class: 100}
+      validation: {per_class: 10}
+      test: {per_class: 40}
+    note: >-
+      Seed 0 stratified CPU cap. Train 100 per class for 35 word labels = 3,500.
+      The 6 train-only _background_noise_ clips are dropped before encode, so
+      macro-F1 covers only those 35 test classes. Family selection uses validation
+      only (10 per class = 350). Test is 40 per class = 1,400. Nightly stays
+      84,849 / 9,981 / 11,005. clap-htsat batch 1, 0.18 s/clip, padded to 10 s.
+fewshot:
+  k: [1, 5, 10, 50]
+  seeds: [0, 1, 2, 3, 4]

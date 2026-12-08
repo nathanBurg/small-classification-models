@@ -1,0 +1,18 @@
+[package]
+name = "scm-sweep-metal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Turns on candle Metal for scm-sweep on macOS"
+publish = false
+
+# Same crate name as scm-sweep's candle-core dependency, so Cargo merges the
+# `metal` feature into that build on macOS only. Linux never selects this table.
+[dependencies]
+candle-core = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+candle-core = { workspace = true, features = ["metal"] }

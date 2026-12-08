@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "config_id": "image/flowers102",
+  "source": {
+    "kind": "python_scm_sweep",
+    "commit": "4b912e2b1ddaf09aa9d35892b5832d7b2c9a4b7e",
+    "finished_at": "2026-11-17T17:51:01+00:00",
+    "execution": "box CPU (8 vCPU x86_64), no Modal",
+    "wall_s": 4059.3,
+    "hf_id": "dpdl-benchmark/oxford_flowers102",
+    "revision": "544b55c9af69a05742ead7571cd7ae23cfcd758b",
+    "split": null,
+    "n_train": null,
+    "n_test": null,
+    "encoder": "dinov2-small",
+    "protocol": "SCM sweep: 5-fold CV on train, best-by-CV accuracy, that trial's holdout (refit on full train) scored on test",
+    "n_trials": 11,
+    "stop_reason": "time_budget"
+  },
+  "task": "classification",
+  "primary_metric": "accuracy",
+  "tolerance_pt": 1.0,
+  "best": {
+    "family": "logreg",
+    "cv": 0.996565014212073,
+    "test": 0.995119570522206
+  },
+  "families": {
+    "logreg": {
+      "cv": 0.996565014212073,
+      "test": 0.995119570522206,
+      "params": {
+        "C": 0.1,
+        "max_iter": 1000
+      }
+    },
+    "ridge": {
+      "cv": 0.9955834176422412,
+      "test": 0.9941434846266471,
+      "params": {
+        "alpha": 0.1
+      }
+    },
+    "linear_svc": {
+      "cv": 0.9955834176422412,
+      "test": 0.9954449324873922,
+      "params": {
+        "C": 0.1
+      }
+    },
+    "knn": {
+      "cv": 0.9950932215638097,
+      "test": 0.9933300797136815,
+      "params": {
+        "n_neighbors": 5
+      }
+    },
+    "lightgbm": {
+      "cv": 0.9396444572915161,
+      "test": 0.9542866438913291,
+      "params": {
+        "learning_rate": 0.05,
+        "min_child_samples": 20,
+        "n_estimators": 300,
+        "num_leaves": 31
+      }
+    }
+  },
+  "runnable": "cached-embedding",
+  "skip_reason": "requires a local frozen embedding matrix (--flowers102-embeddings)"
+}

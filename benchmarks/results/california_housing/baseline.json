@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "config_id": "regression/california_housing",
+  "source": {
+    "kind": "python_scm_sweep",
+    "commit": "4b912e2b1ddaf09aa9d35892b5832d7b2c9a4b7e",
+    "finished_at": "2026-11-16T17:13:52+00:00",
+    "execution": "box CPU (8 vCPU x86_64), no Modal",
+    "wall_s": 424.7,
+    "hf_id": "gvlassis/california_housing",
+    "revision": "17110e600427385a20e8358b00adc9b032d185ff",
+    "split": "official mirror split: CV pool = train+validation; test = test",
+    "n_train": 18640,
+    "n_test": 2000,
+    "encoder": "tabular-passthrough (one-hot categoricals + standardize numerics, fit on train rows only)",
+    "protocol": "SCM sweep: 5-fold CV on train, best-by-CV rmse, that trial's holdout (refit on full train) scored on test",
+    "n_trials": 9,
+    "stop_reason": "None"
+  },
+  "task": "regression",
+  "primary_metric": "rmse",
+  "tolerance_pt": 1.0,
+  "best": {
+    "family": "lightgbm",
+    "cv": 0.4434868994363305,
+    "test": 0.49057419872430535
+  },
+  "families": {
+    "ridge": {
+      "cv": 0.7783516912607529,
+      "test": 0.5682355893378168,
+      "params": {
+        "alpha": 10.0
+      }
+    },
+    "knn": {
+      "cv": 0.632241136349999,
+      "test": 0.5229589734239429,
+      "params": {
+        "n_neighbors": 15
+      }
+    },
+    "lightgbm": {
+      "cv": 0.4434868994363305,
+      "test": 0.49057419872430535,
+      "params": {
+        "learning_rate": 0.05,
+        "min_child_samples": 20,
+        "n_estimators": 1000,
+        "num_leaves": 63
+      }
+    },
+    "mlp": {
+      "cv": 0.7120064109055201,
+      "test": 0.5658403428380606,
+      "params": {
+        "epochs": 300,
+        "hidden": 256,
+        "lr": 0.01
+      }
+    },
+    "svr": {
+      "cv": 0.5657566126085686,
+      "test": 0.48491447860078535,
+      "params": {
+        "C": 10.0,
+        "kernel": "rbf"
+      }
+    }
+  },
+  "runnable": "tabular",
+  "skip_reason": null
+}

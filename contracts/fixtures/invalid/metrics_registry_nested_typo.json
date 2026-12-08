@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "metrics": [
+    {
+      "name": "accuracy",
+      "tasks": ["classification"],
+      "direcion": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": false
+    }
+  ],
+  "system_metrics": [],
+  "optimize_for_aliases": {},
+  "default_primary": {
+    "classification": "accuracy",
+    "regression": "rmse",
+    "reranking": "ndcg@10",
+    "relevance_scoring": "ndcg@10",
+    "quality_scoring": "rmse",
+    "anomaly_detection": "auroc",
+    "similarity": "spearman"
+  }
+}

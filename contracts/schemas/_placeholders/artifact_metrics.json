@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/schemas/_placeholders/artifact_metrics.json",
+  "title": "ArtifactMetrics (PLACEHOLDER)",
+  "description": "Superseded by contracts/schemas/metrics_report.json (V7). WS5 writes that artifact.",
+  "_owner": "WS4/WS5",
+  "_status": "placeholder",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer"
+    },
+    "confusion_matrix": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "integer"
+        }
+      }
+    },
+    "per_class_report": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "precision": {
+            "type": "number"
+          },
+          "recall": {
+            "type": "number"
+          },
+          "f1": {
+            "type": "number"
+          },
+          "support": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "sweep_id": "sweep",
+  "started_at": "2026-01-15T12:00:00Z",
+  "finished_at": "2026-01-15T12:05:00Z",
+  "dataset": {"name": "tiny", "version": "0", "n_train": 4, "split": "stratified"},
+  "task": {"type": "classification", "target": "label", "primary_metric": "macro_f1"},
+  "search": {"backend": "grid", "seed": 1, "cv": {"splits": "stratified"}, "budget": {"max_trials": 2}},
+  "objectives": {"macro_f1": 1.0, "head_bytes": -1.0},
+  "hardware": {"profile": "local", "executor": "local"},
+  "n_trials": {"ok": 2, "failed": 1, "pruned": 0},
+  "best_trial_id": "t-b",
+  "pareto_trial_ids": ["t-b", "t-a"],
+  "trials_file": "trials.jsonl"
+}

@@ -1,0 +1,1 @@
+{"schema_version":1,"name":"train","version":"sha256:66db0cd8de27407e212a59be02d38e8fbfe182300404a286110486cf66817c22","task":{"type":"classification","target":"label","classes":["a","b","c"],"primary_metric":"accuracy"},"modalities":{"tabular":"features"},"source":{"kind":"csv","uri":"file:train.csv"},"created_at":"2000-01-01T00:00:00Z"}

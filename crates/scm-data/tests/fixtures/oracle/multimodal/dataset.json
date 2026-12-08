@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "name": "multimodal",
+  "version": "sha256:2ebcd8ffbe997370915e1a1a36bca4a6c18a13d2961f3d3d034b193f73cf87d2",
+  "task": {
+    "type": "classification",
+    "target": "label",
+    "classes": [
+      "cat",
+      "dog"
+    ]
+  },
+  "modalities": {
+    "image": "image",
+    "text": "caption"
+  },
+  "created_at": "2026-01-01T00:00:00Z"
+}

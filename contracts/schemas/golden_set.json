@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/schemas/golden_set.json",
+  "title": "GoldenSet",
+  "description": "Golden set for encoder parity testing (E8). Three layers: raw input, preprocessed tensors, reference embeddings.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "encoder",
+    "encoder_fingerprint",
+    "items",
+    "created_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "encoder": {
+      "type": "string"
+    },
+    "encoder_fingerprint": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "item_id",
+          "content_sha256",
+          "raw_input_path",
+          "preprocessed_tensors_path",
+          "reference_embedding_path"
+        ],
+        "properties": {
+          "item_id": {
+            "type": "string"
+          },
+          "content_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "raw_input_path": {
+            "type": "string",
+            "description": "Path to raw input file"
+          },
+          "preprocessed_tensors_path": {
+            "type": "string",
+            "description": "Path to safetensors with preprocessed input (pixel_values, attention_mask, etc.)"
+          },
+          "reference_embedding_path": {
+            "type": "string",
+            "description": "Path to safetensors with reference embedding vector"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "parity_thresholds": {
+      "type": "object",
+      "properties": {
+        "tensor_cosine_min": {
+          "type": "number",
+          "default": 0.9999,
+          "description": "Tensor-level parity threshold"
+        },
+        "end_to_end_cosine_min": {
+          "type": "number",
+          "default": 0.999,
+          "description": "End-to-end parity threshold (report)"
+        },
+        "end_to_end_cosine_hard_fail": {
+          "type": "number",
+          "default": 0.995,
+          "description": "Hard failure threshold"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

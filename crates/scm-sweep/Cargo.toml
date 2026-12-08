@@ -1,0 +1,38 @@
+[package]
+name = "scm-sweep"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Automated model sweeper over encoder × features × model family × hyperparameters"
+
+[features]
+default = []
+# Apple Metal. The sidecar is a macOS-only dependency, so `--all-features` on
+# Linux resolves the feature and still builds the CPU backend.
+metal = ["dep:scm-sweep-metal"]
+# Enable the Unix SIGSTOP synchronization hook for CLI integration tests.
+test-hooks = ["dep:libc"]
+
+[dependencies]
+scm-core.workspace = true
+scm-data.workspace = true
+scm-eval.workspace = true
+scm-cache.workspace = true
+scm-models.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+parquet.workspace = true
+candle-core = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "=0.2.191", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+scm-sweep-metal = { path = "metal", optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true

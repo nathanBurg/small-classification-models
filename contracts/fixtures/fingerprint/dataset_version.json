@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Golden fixture for dataset version hash (D4): sha256(JCS(sorted-by-item_id list of {item_id, content_sha256, label}))",
+  "test_cases": [
+    {
+      "name": "simple-three-items",
+      "items": [
+        {
+          "item_id": "img_001.jpg",
+          "content_sha256": "aaaa",
+          "label": "cat"
+        },
+        {
+          "item_id": "img_002.jpg",
+          "content_sha256": "bbbb",
+          "label": "dog"
+        },
+        {
+          "item_id": "img_003.jpg",
+          "content_sha256": "cccc",
+          "label": "cat"
+        }
+      ],
+      "sorted_items": [
+        {
+          "item_id": "img_001.jpg",
+          "content_sha256": "aaaa",
+          "label": "cat"
+        },
+        {
+          "item_id": "img_002.jpg",
+          "content_sha256": "bbbb",
+          "label": "dog"
+        },
+        {
+          "item_id": "img_003.jpg",
+          "content_sha256": "cccc",
+          "label": "cat"
+        }
+      ],
+      "canonical_json": "[{\"content_sha256\":\"aaaa\",\"item_id\":\"img_001.jpg\",\"label\":\"cat\"},{\"content_sha256\":\"bbbb\",\"item_id\":\"img_002.jpg\",\"label\":\"dog\"},{\"content_sha256\":\"cccc\",\"item_id\":\"img_003.jpg\",\"label\":\"cat\"}]",
+      "expected_version": "sha256:c6e404324ce23750848b2e851ce41d2023b28a881b7022534c76c3362adc0c21"
+    },
+    {
+      "name": "unsorted-input",
+      "description": "Items provided in arbitrary order should produce same version after sorting",
+      "items": [
+        {
+          "item_id": "z.jpg",
+          "content_sha256": "zzzz",
+          "label": "b"
+        },
+        {
+          "item_id": "a.jpg",
+          "content_sha256": "aaaa",
+          "label": "a"
+        },
+        {
+          "item_id": "m.jpg",
+          "content_sha256": "mmmm",
+          "label": "c"
+        }
+      ],
+      "sorted_items": [
+        {
+          "item_id": "a.jpg",
+          "content_sha256": "aaaa",
+          "label": "a"
+        },
+        {
+          "item_id": "m.jpg",
+          "content_sha256": "mmmm",
+          "label": "c"
+        },
+        {
+          "item_id": "z.jpg",
+          "content_sha256": "zzzz",
+          "label": "b"
+        }
+      ],
+      "expected_version": "sha256:1311cfd10971fc68e6b60ab028a3a86b822902a4e31d7698a7f0a80254998646",
+      "canonical_json": "[{\"content_sha256\":\"aaaa\",\"item_id\":\"a.jpg\",\"label\":\"a\"},{\"content_sha256\":\"mmmm\",\"item_id\":\"m.jpg\",\"label\":\"c\"},{\"content_sha256\":\"zzzz\",\"item_id\":\"z.jpg\",\"label\":\"b\"}]"
+    },
+    {
+      "name": "exclusion-changes-version",
+      "description": "Excluding an item produces a different version",
+      "original_items": [
+        {
+          "item_id": "a.jpg",
+          "content_sha256": "aaaa",
+          "label": "cat"
+        },
+        {
+          "item_id": "b.jpg",
+          "content_sha256": "bbbb",
+          "label": "dog"
+        }
+      ],
+      "after_exclusion": [
+        {
+          "item_id": "a.jpg",
+          "content_sha256": "aaaa",
+          "label": "cat"
+        }
+      ],
+      "versions_must_differ": true,
+      "original_version": "sha256:bc06bc6de5d7e957b2eed0bdef67bafd3b7acb769b4631d762e6622d2209758a",
+      "excluded_version": "sha256:900b21df0797cdf6e4d0cbe3adea647ef7cebe2703843ebd4b93d9eb2252ebec"
+    }
+  ],
+  "notes": [
+    "Items are sorted by item_id using bytewise UTF-8 ordering (S5)",
+    "Excluded items are dropped before hashing (D4)"
+  ]
+}

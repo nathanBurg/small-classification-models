@@ -1,0 +1,1 @@
+{"format":"scm-tabular-ops","schema_version":1,"dim":8,"columns":[{"name":"color","op":"onehot","vocab":["-Infinity","1_","1__0","_1","_red_","blue","red"]},{"name":"x","op":"standardize"}]}

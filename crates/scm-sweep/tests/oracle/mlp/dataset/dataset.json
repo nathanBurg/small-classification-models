@@ -1,0 +1,1 @@
+{"created_at":"2026-01-15T00:00:00Z","modalities":{"tabular":"features"},"name":"tiny","schema_version":1,"task":{"classes":["cat","dog"],"target":"label","type":"classification"},"version":"sha256:d789fbd03b7eb6c27304ee45c21a65366b712e7a38921796dd2293eadb6caddc"}

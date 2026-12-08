@@ -1,0 +1,32 @@
+{
+  "encoding": "ieee754-binary32-hex",
+  "expected": {
+    "hex": "bf9cc47000000000bf9cc4700000000000000000000000003f9cc470000000003f9cc470",
+    "shape": [
+      3,
+      3
+    ]
+  },
+  "input": {
+    "hex": "3f80000040a00000400000004040000040a000004080000040a0000040a0000040c00000",
+    "shape": [
+      3,
+      3
+    ]
+  },
+  "mean": {
+    "hex": "4040000040a0000040800000",
+    "shape": [
+      3
+    ]
+  },
+  "note": "Column 1 is constant, so its stored scale is 1.",
+  "op": "zscore",
+  "scale": {
+    "hex": "3fd105ec3f8000003fd105ec",
+    "shape": [
+      3
+    ]
+  },
+  "seed": 53
+}

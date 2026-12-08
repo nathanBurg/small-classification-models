@@ -1,0 +1,16 @@
+[package]
+name = "scm-data"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Dataset directory format: items.parquet I/O"
+
+[dependencies]
+scm-core.workspace = true
+parquet.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+unicode-normalization.workspace = true

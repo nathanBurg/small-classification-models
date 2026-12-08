@@ -1,0 +1,1 @@
+{"dataset_version":"sha256:d789fbd03b7eb6c27304ee45c21a65366b712e7a38921796dd2293eadb6caddc","schema_version":1,"splits":{"cv":{"k":3,"kind":"kfold","pool":"all","seed":0,"strategy":"stratified"}}}

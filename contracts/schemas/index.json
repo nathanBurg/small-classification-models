@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/schemas/index.json",
+  "title": "CacheIndex",
+  "description": "Optional per-fingerprint accelerator for the embedding cache. Maps shard filename to vector count. Never the source of truth: readers rebuild it by scanning each shard's keys tensor. embedding_key is not stored (D1). created_at is not a field (D2).",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "fingerprint",
+    "shards"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "fingerprint": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Encoder fingerprint that scopes this cache directory"
+    },
+    "shards": {
+      "type": "object",
+      "description": "Map of shard filename (relative to shards/) to {count}. Filenames, not embedding keys. Each name is part-<ULID>.safetensors with a first ULID character of 0-7, and count is at least 1.",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^part-[0-7][0-9A-HJKMNP-TV-Z]{25}\\.safetensors$"
+      },
+      "patternProperties": {
+        "^part-[0-7][0-9A-HJKMNP-TV-Z]{25}\\.safetensors$": {
+          "type": "object",
+          "required": [
+            "count"
+          ],
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Number of vectors (and keys) in the shard"
+            },
+            "size_bytes": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Shard file size in bytes, when recorded"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

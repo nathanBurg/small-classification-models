@@ -1,0 +1,70 @@
+{
+  "manifest_version": 1,
+  "encoder": "siglip2-base",
+  "model_id": "google/siglip2-base-patch16-224",
+  "revision": "75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2",
+  "encoder_fingerprint": "4a80916373c63e2fd5a15d4d741dabd0f66550130f90ef469e4eb3ae7953f99c",
+  "generator": {
+    "torch": "2.15.0+cpu",
+    "transformers": "5.25.1",
+    "numpy": "2.5.5",
+    "pillow": "13.0.0"
+  },
+  "items": [
+    {
+      "item_id": "edge-extreme.png",
+      "raw_input_path": "../dinov2-small/raw/edge-extreme.png",
+      "pixel_values_path": "edge-extreme.pixels.png",
+      "reference_embedding_path": "edge-extreme.safetensors",
+      "sha256": {
+        "raw": "b8058deb4fdc7407dc30cb1aa298b6df975d2ef2809b01944f6fd453e84c9dc1",
+        "pixels": "b86e5a1fdc796d5ffce723c87fc19c8fe36c57f76e2e81174baf5f3194b3d7c4",
+        "embedding": "f6143521200bac6825034a60e80ba79713a4c1a9f1b6b587b3a47cffc3a1fb81"
+      }
+    },
+    {
+      "item_id": "edge-gray.png",
+      "raw_input_path": "../dinov2-small/raw/edge-gray.png",
+      "pixel_values_path": "edge-gray.pixels.png",
+      "reference_embedding_path": "edge-gray.safetensors",
+      "sha256": {
+        "raw": "d0fe9034eb5611a425ef8a6c66264b55a9464b1278afc58a9a35e10161bad674",
+        "pixels": "a2e88cd57a23a448cc06f4ffd71744291ea4c58c4c2204a65e0de1b29bf13eb6",
+        "embedding": "7ef59dca6825e6758ebb0a68d9e56cf9443a3a727f7f89ea22886474d77149d5"
+      }
+    },
+    {
+      "item_id": "edge-palette.png",
+      "raw_input_path": "../dinov2-small/raw/edge-palette.png",
+      "pixel_values_path": "edge-palette.pixels.png",
+      "reference_embedding_path": "edge-palette.safetensors",
+      "sha256": {
+        "raw": "13ae908cc51b056ce228b4d208da3a2b1b3630d68d1eb299f2ad213878b4520d",
+        "pixels": "80867b2c21f8b1822e8ca3e59b689289983c97218b001a5ed1da6c931a72a999",
+        "embedding": "b8badf70f0ee2a9a4d45345db8512703449d44ecc7e9212302ffe0ea96f7407f"
+      }
+    },
+    {
+      "item_id": "edge-rgba.png",
+      "raw_input_path": "../dinov2-small/raw/edge-rgba.png",
+      "pixel_values_path": "edge-rgba.pixels.png",
+      "reference_embedding_path": "edge-rgba.safetensors",
+      "sha256": {
+        "raw": "eaa8f2ebe892944afa00d93ba9f1643d4c8766eee7d3ed04c973326479cb6cda",
+        "pixels": "05cbff962bbf6390290ad3d2789357b6c810d2e65111c8780001c3b5d68969bf",
+        "embedding": "5f260e00c87b36c66504c942ea37de294f5b36587d6eb8761bef97e3250cb837"
+      }
+    },
+    {
+      "item_id": "edge-tiny.png",
+      "raw_input_path": "../dinov2-small/raw/edge-tiny.png",
+      "pixel_values_path": "edge-tiny.pixels.png",
+      "reference_embedding_path": "edge-tiny.safetensors",
+      "sha256": {
+        "raw": "55c9e5155d7d98a486b5848ce7281a6d227864955edca0cd102ed5acf67c09a5",
+        "pixels": "28f2461a08f1a7a2a662f1e4df586d1f1025de3817286b54d9e711496caf2545",
+        "embedding": "0d8213cbb0232e1338f1306559eed36fafb96962f6a57d374633f160829c2c81"
+      }
+    }
+  ]
+}

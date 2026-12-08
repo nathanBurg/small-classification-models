@@ -1,0 +1,89 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: image/sun397
+protocol: full
+dataset:
+  hf_id: tanganke/sun397
+  revision: 9c4afd6174afa3974f209a0ef099dbbe244dfd27
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    test: test
+  license: not checked in Wave 1
+  license_class: unknown
+  benchmark_only: true
+  config_name: default
+  columns:
+    input: image
+    label: label
+  notes: 'Unverified. The license was not checked in Wave 1, so license_class stays unknown and this config is not treated as verified.'
+task:
+  type: classification
+  primary_metric: accuracy
+  secondary_metrics: [macro_f1]
+encoders: [dinov2-small, dinov2-base, dinov3-vits16plus, siglip2-base]
+pending_encoders: [dinov3-vits16plus]
+sweep:
+  families: [logreg, linear_svc, svc, knn, ridge, lightgbm, mlp]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: DINOv2 ViT-S/14 linear probe
+  metric: accuracy
+  value: 0.744
+  verified: true
+  source: arXiv 2304.07193 (DINOv2, TMLR 01/2024) Table 8 (SUN)
+  notes: frozen CLS features, sklearn LogisticRegression L-BFGS, Chen et al. 2020 protocol
+- name: DINOv2 ViT-B/14 linear probe
+  metric: accuracy
+  value: 0.773
+  verified: true
+  source: arXiv 2304.07193 (DINOv2, TMLR 01/2024) Table 8 (SUN)
+  notes: frozen CLS features, sklearn LogisticRegression L-BFGS, Chen et al. 2020 protocol
+- name: DINOv3 ViT-7B/16 linear probe
+  metric: accuracy
+  value: 0.811
+  verified: true
+  source: arXiv 2508.10104v1 (DINOv3) Table 22 (SUN)
+  notes: frozen features, sklearn LogisticRegression L-BFGS at 512px (1024 patch tokens); Only the 7B
+    teacher has per-dataset Fine-S numbers; distilled ViT-S/S+/B per-dataset numbers are NOT reported
+    in the paper (UNVERIFIED -> null).
+- name: DINOv3 ViT-S/16 (distilled) linear probe
+  metric: accuracy
+  value: null
+  verified: false
+  source: arXiv 2508.10104v1 (DINOv3) (not reported per dataset)
+  notes: 'UNVERIFIED — value intentionally null; UNVERIFIED: not reported'
+- name: CLIP ViT-B/16 linear probe
+  metric: accuracy
+  value: 0.784
+  verified: true
+  source: arXiv 2103.00020 (CLIP) Table 10 (SUN397)
+  notes: frozen features, logistic regression
+- name: CLIP ViT-B/16 zero-shot
+  metric: accuracy
+  value: 0.652
+  verified: true
+  source: arXiv 2103.00020 (CLIP) Table 11 (SUN397)
+  notes: zero-shot prompts
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, logreg, linear_svc, knn]
+  tolerances: default
+report:
+  compare: [accuracy, macro_f1, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  full:
+    sampling: stratified
+    seed: 0
+    note: 19,850 / 19,850 (matches CLIP Table 9); 14.5 GB download
+    max_items: 39700

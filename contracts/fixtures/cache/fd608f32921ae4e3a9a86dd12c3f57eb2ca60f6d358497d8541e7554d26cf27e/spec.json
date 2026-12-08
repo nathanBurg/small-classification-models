@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "name": "cache-fixture",
+  "modality": "image",
+  "model_id": "scm/cache-fixture",
+  "revision": "ws2-cache-io",
+  "pooling": "mean",
+  "dim": 4,
+  "dtype": "float32",
+  "backends": [
+    "transformers"
+  ],
+  "license": "apache-2.0",
+  "gated": false
+}

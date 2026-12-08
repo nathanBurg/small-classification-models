@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "dataset_version": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "splits": {
+    "holdout": {
+      "kind": "holdout",
+      "source": "items_split_column",
+      "strategy": null
+    }
+  }
+}

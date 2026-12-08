@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "artifact_id": "scm-model-01M6AVK32R9PEG8D4CEQ0NWZ85",
+  "created_at": "2026-01-15T12:00:00Z",
+  "producer": {
+    "name": "scm",
+    "version": "0.1.0",
+    "runtime": "python"
+  },
+  "portable": true,
+  "task": {
+    "type": "classification",
+    "target": "label",
+    "classes": [
+      "class-00",
+      "class-01",
+      "class-02"
+    ],
+    "primary_metric": "accuracy"
+  },
+  "encoders": [
+    {
+      "name": "synthetic",
+      "fingerprint": "43f778caee308e8f7052d76dec4a96451727f1eb5354b9b89531ae1ef468baeb",
+      "model_id": "scm/synthetic",
+      "revision": "synthetic-0",
+      "pooling": "mean",
+      "dim": 8,
+      "license": "apache-2.0",
+      "gated": false
+    }
+  ],
+  "features": [
+    {
+      "op": "zscore",
+      "tensors": {
+        "mean": "zscore.0.mean",
+        "scale": "zscore.0.scale"
+      }
+    }
+  ],
+  "head": {
+    "family": "ridge",
+    "layout": "linear",
+    "params": {
+      "alpha": 1.0,
+      "classes": [
+        "class-00",
+        "class-01",
+        "class-02"
+      ]
+    },
+    "file": "head.safetensors",
+    "sha256": "40d51115e94edb6b388efa164e30c8e6975cda3e2ee74ac345bf66f3a3903f96"
+  },
+  "dataset": {
+    "name": "synthetic",
+    "version": "sha256:03264b220ab727f273f7d7bb1dc7ee4a428d1e057eb5f47d6a7d1ca90a99020c",
+    "n_train": 30
+  },
+  "metrics": {
+    "primary": "accuracy",
+    "val": {
+      "accuracy": 0.9,
+      "balanced_accuracy": 0.898148148148148,
+      "mcc": 0.8522548737518968,
+      "cohen_kappa": 0.8477078477078477,
+      "macro_precision": 0.912962962962963,
+      "macro_recall": 0.898148148148148,
+      "macro_f1": 0.9006172839506172,
+      "micro_precision": 0.9,
+      "micro_recall": 0.9,
+      "micro_f1": 0.9,
+      "weighted_precision": 0.9066666666666666,
+      "weighted_recall": 0.9,
+      "weighted_f1": 0.8985185185185185
+    }
+  },
+  "performance": {
+    "head_bytes": 508,
+    "head_ms_p50": 0.08445349993735363,
+    "head_ms_p95": 0.0956260500117878,
+    "runtime": "python"
+  },
+  "inference": {
+    "modes": [
+      "embedding",
+      "raw"
+    ],
+    "input_modality": "tabular",
+    "devices_tested": [
+      "cpu"
+    ]
+  },
+  "sweep": {
+    "sweep_id": "ridge",
+    "trial_id": "t-0000"
+  }
+}

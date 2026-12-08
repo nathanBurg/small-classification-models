@@ -1,0 +1,1007 @@
+# Rust CLI
+
+Build the Rust binary from the repository root:
+
+```bash
+cargo build --locked -p scm-cli
+target/debug/scm --help
+```
+
+The examples use `scm` for the Rust binary at `target/debug/scm`.
+The historical benchmark commands below come from an earlier Python implementation.
+The Rust binary has no benchmark subcommand.
+
+Tabular passthrough supports CSV and Parquet. Standalone `scm embed`
+provides CPU text and DINOv2 image embedding with ONNX Runtime, using a local
+`--model-dir` and encoder metadata from the default or a selected registry.
+Raw image training and sweeps, general raw-text training with MiniLM or E5,
+audio/CLAP, and fusion encoding are planned. Raw image, text,
+and audio prediction without cached or supplied embeddings returns
+`NOT_IMPLEMENTED`.
+
+## Command synopsis
+
+Each line starts with a subcommand to pass to the Rust binary. Use
+`target/debug/scm <command> --help` for command-specific options.
+
+```text
+serve MODEL                 Serve one saved model over local HTTP
+init [PATH]                 Initialize a project
+dataset import SOURCE       Import dataset files
+dataset split DATASET_DIR   Write folds or a holdout
+dataset inspect DATASET_DIR Inspect an imported dataset
+embed DATASET               Cache text embeddings with ONNX Runtime
+train DATASET               Import and train from a tabular source
+sweep DATASET               Run an automated model sweep
+leaderboard SWEEP           Rank trials from a sweep
+evaluate MODEL DATA         Score labeled data
+models list                 List registered models
+models show ID              Show a registered model
+models rm ID --yes          Remove a registered model
+learning-curve MODEL DATASET  Measure accuracy by training count
+retrain MODEL DATASET_DIR    Refit a saved classifier
+predict --model MODEL INPUT...  Score raw tabular input
+export MODEL --out OUT      Export a model bundle
+hub publish MODEL_DIR --repo REPO  Publish to a private repo
+hub pull REPO_ID --out OUT   Pull a model bundle
+jobs [list]                 List jobs
+jobs status JOB_ID          Show job status
+jobs cancel JOB_ID          Cancel a job
+doctor                      Check local configuration
+encoders list               List registry entries
+encoders pull NAME          Fetch encoder files
+cache stats                 Show cache statistics
+cache prune                 Remove matching cache entries
+help [COMMAND]              Show help
+```
+
+The Rust help also lists global `--json`, `--detach`, `--help` (`-h`),
+and `--version` (`-V`). The [jobs section](#rust-jobs) lists the commands
+that support detaching.
+
+## Rust `scm predict` on raw tabular files
+
+```text
+scm --json predict --model DIR INPUT.csv INPUT.parquet
+```
+
+Use `--model DIR` to specify the artifact. Rust reads CSV and
+flat Parquet for a fitted `tabular-passthrough` encoder.
+Prediction output is always JSON. Pass `--output FILE` to also write it to a
+new file. Pass `--embeddings FILE` for one matrix, or `--left FILE --right FILE`
+for a pair model. Matrices use NumPy `.npy` (f32 or f64) or safetensors.
+Help lists the global `--detach` flag, but prediction rejects it with exit 2.
+
+Image, text, and audio inputs require `--cache` with precomputed embeddings.
+Raw encoding returns `NOT_IMPLEMENTED` for those modalities.
+
+## Rust `scm predict --cache`
+
+```text
+scm predict --model DIR --cache [ROOT] (--keys FILE | INPUT...)
+```
+
+`ROOT` defaults to `SCM_CACHE_DIR` when that variable is non-empty, otherwise
+`~/.cache/scm/embeddings`. `--cache` with no directory uses that default, and
+so does `--cache ""`. `~` and `~/` expand. `~user` is left as a relative path.
+
+`--keys FILE` is one hex `content_sha256` per line. `-` reads stdin. Blank
+lines are skipped. Without `--keys`, each `INPUT` is hashed like Python
+`content_sha256(modality, item)`. Modality is the manifest
+`inference.input_modality`:
+
+- `image` and `audio`: SHA-256 of the file bytes
+- `text`: SHA-256 of the UTF-8 NFC text
+- `tabular`: SHA-256 of JCS (RFC 8785) of the JSON object
+- a text `INPUT` is the literal string, not a path
+- an image or audio `INPUT` is one file, and a directory is rejected
+
+The command calls `get_many` and scores only those keys, in request order.
+Vectors stored for other keys, including another dataset under the same
+encoder fingerprint, are not scored. Each row has the usual `input` and
+`label` (plus `scores`, `value`, or `probabilities` when that task already
+emits them) and `content_sha256`. For `--keys`, `input` is the hash. For
+`INPUT`, `input` is the item.
+
+A missing key is exit 5 (`INVALID_INPUT`). Human stderr is `scm: cache miss`
+and then every missing key, one per line. `--json` puts that same text in
+`error.message`.
+
+## Rust `scm embed`
+
+```text
+scm embed DATASET [--encoder NAME] --model-dir DIR [--cache [ROOT]] [--batch-size N] [--device auto|cpu] [--registry FILE] [--json] [--detach]
+```
+
+Embed reads `dataset.json` and `items.parquet` and
+writes to the embedding cache. The encoder defaults to `minilm-l6`, the
+batch size defaults to 32, and `--device auto` (the default) uses CPU.
+`--registry` selects encoder metadata and defaults to `SCM_ENCODERS_JSON`
+or `contracts/encoders.json`.
+Exit 6: no `ort` feature, a non-CPU device, an unsupported encoder, text pairs,
+or a dataset whose modalities do not match the encoder. Exit 4: missing dataset, model directory, or registry.
+Exit 5: bad `items.parquet`, bad `content_sha256`, or no `--model-dir`. Exit 7
+(`TRAIN_FAILED`): encoder load, a batch, cache I/O, or `spec.json`.
+
+`items.parquet` has `item_id`, `content_sha256` (SHA-256 of UTF-8 NFC), the
+text column, and `label`. `--model-dir` is `{name}.onnx` plus `tokenizer.json`.
+For images, use paths relative to `source.uri` and hash the raw file bytes.
+`--cache` matches `scm predict --cache`. Stdout `data` uses absolute `dataset_dir` and
+`cache_root`, plus `modality` (`text` or `image`), `task` from `dataset.json`, and
+`task_auto` (`false`).
+
+## Rust `scm dataset`
+
+```text
+scm dataset import SRC [--out DIR] [--task auto|classification|regression|similarity|quality-scoring] [--json]
+scm dataset inspect DIR [--json]
+scm dataset split DIR [--strategy kfold|stratified|group|stratified_group|holdout]
+                      [--folds N] [--seed N] [--test-fraction FRACTION] [--json]
+```
+
+`split` defaults to `kfold` (Python manifest strategy `random`). `--folds`
+(alias `--k`) defaults to 5 and supplies Python's `k`. `--seed` defaults to
+42 and accepts the same unsigned 32-bit range as Python. Group strategies
+keep each `group_id` in one fold. Stratified strategies use `label`.
+Rust uses a seeded shuffle with different membership than sklearn.
+
+Excluded rows are omitted. Preassigned `test` rows go in the holdout and
+stay outside the CV pool. Preassigned `val` rows count as `train` in the
+holdout, as in Python. Standalone `holdout` uses the `split` column when
+present, otherwise it generates a random test set using `--test-fraction`
+(default `0.2`). The shared holdout format stores two roles, `train` and `test`.
+
+The split directory contains `splits.json` bound to the version in
+`dataset.json`, plus `cv.parquet`, `holdout.parquet`, or both. Rerunning
+replaces the previous SCM split files. A split directory containing custom
+files is rejected. JSON output and `dataset inspect`
+include the manifest's `splits` map. A missing directory is exit 4
+(`NOT_FOUND`), and invalid data or split parameters are exit 5 (`INVALID_INPUT`).
+When present, stored `split` values must be `train`, `val`, or `test` and
+stored `weight` values must be finite and greater than zero.
+
+`import` writes `dataset.json`, `items.parquet`, and an empty `excluded.txt`
+from a class folder or a CSV, JSONL, or Parquet file. `--out` defaults to `./scm-dataset`. The
+directory is staged beside the destination and renamed into place. A missing
+`SRC` is exit 4 (`NOT_FOUND`). CSV and Parquet support tabular import. Parquet
+also supports fusion when the table contains two or more modality columns. `--task auto` infers
+regression when every label is a finite number and at least one is
+fractional; otherwise classification. Integer-only numeric labels stay
+classification. CSV and mapped imports warn about integer-only numeric labels.
+Unsupported file and column types are exit 5 (`INVALID_INPUT`). A bad task or a source this importer rejects is exit 5.
+A non-empty `--out` is exit 5 and the hint is `Pass a new --out directory`.
+
+JSONL and Parquet support `--label-column NAME` (default `label`), `--id-column NAME`
+(default `id` when present, otherwise the row index), `--group-column NAME`,
+`--split-column NAME` (`train`, `val`, or `test`), and `--weight-column NAME`.
+Repeat `--modality MODALITY=COLUMN` to map content columns. When omitted,
+exactly one of `audio`, `image`, `tabular`, or `text` must be present.
+Image and audio paths are relative to the source file's directory. Unmapped
+columns are stored in `meta` and take precedence over keys in a `meta`
+object column. Parquet uses these mappings when any mapping flag is passed.
+The Rust importer rejects `--task similarity` for CSV, JSONL, and Parquet.
+Parquet columns can contain UTF-8 strings, integers, floats, booleans, and nulls.
+Default tabular import stores typed feature values and converts non-finite
+float features to null. Inspect requires a single modality for JSONL and
+Parquet datasets, matching Python.
+
+Class folders are classification. Image suffixes win over text and audio.
+A text and audio mix is exit 5. Dotfiles and root files are skipped. Image imports
+warn about root-level image files and follow symlinks within the source root,
+skip links to ancestor directories, and reject directory aliases and links
+to content outside the root. Text and audio imports refuse symlinks throughout
+the tree. Folder IDs and labels use Unicode NFC, as do text cells and audio
+paths. Image cells keep the on-disk path. Images and audio are hashed as file
+bytes. `--json` import `data` matches
+Python (`command` `dataset.import`, `source_dir` as passed, absolute
+`dataset_dir`, `name`, `modality`, `n_rows`, `task`, `task_auto`, `target`,
+`primary_metric`).
+
+`inspect` reads that layout. `--json` `data` is `dataset.inspect` plus
+`labels` and `splits` (`null` when `splits/splits.json` is absent).
+`task_auto` is true. Human output is the Python table (`modality`,
+`rows`, `task`, `task_auto`, `target`, `labels`, `splits`). A missing
+directory is exit 4. A bad `dataset.json` or `items.parquet` is exit 5.
+Python and Rust use the same `items.parquet` layout. CSV feature cells
+contain compact JSON text. The items schema requires string IDs, hashes, and
+modality columns, with a separate hash per modality for multimodal datasets.
+Labels are doubles for regression, quality scoring, relevance scoring, and
+similarity, and strings for other tasks. Optional `group_id`, `split`, and
+`meta` columns are strings, and optional `weight` is a double. Additional
+columns are allowed only as string aliases whose values match `group_id`.
+For a legacy dataset with only `items.json`, inspect and embed return exit 5
+with the hint `Re-run scm dataset import`.
+
+## Rust `scm encoders list`
+
+```text
+scm encoders list [--modality MODALITY] [--json] [--registry FILE]
+```
+
+Same fields and exit codes as Python `scm encoders list`. Human output is
+`name`, `modality`, `dim`. An unknown modality is exit 5 (`INVALID_INPUT`).
+`--registry` is Rust-only (`SCM_ENCODERS_JSON` or `contracts/encoders.json`
+otherwise). The command does not need the `ort` feature.
+
+## Rust `scm encoders pull`
+
+```text
+scm encoders pull NAME [--out DIR] [--registry FILE] [--json]
+```
+
+Looks the name up in the same registry as `scm encoders list`. An unknown
+name is exit 5 (`INVALID_INPUT`). `scm/` model ids (`tabular-passthrough`,
+`fusion`) write nothing and set `downloaded` false. Text rows copy
+`tokenizer.json` from `model_id` at `revision`. A row with ONNX pins instead fetches every
+`onnx.files` path from `onnx.repo` at the pinned `onnx.revision`. Pull
+checks each byte count and SHA-256 before publishing the files. A mismatch
+returns exit 5 and preserves existing files. Hub requests send a bearer
+token only when `HF_TOKEN` is nonblank. A gated row requires that variable.
+Hub and encoder requests send tokens over plain HTTP only to loopback hosts
+(`localhost`, `127.0.0.1`, or `[::1]`).
+`--json` `data`
+is `command` (`encoders.pull`), `name`, `model_id`, `revision`, `dest`
+(absolute), `downloaded`, and `files`. Human output is `encoder`, `dest`,
+and `files` (the count).
+
+`SCM_ENCODER_SRC` copies those filenames from a local directory and does
+not contact the Hub. Without that directory the command fetches the same
+files from the Hub. A missing file in `SCM_ENCODER_SRC` is exit 5
+(`INVALID_INPUT`).
+
+## Rust init
+
+```text
+scm init [PATH] [--json]
+```
+
+The Rust binary's init subcommand creates `PATH` (default `.`) and writes
+`scm.yaml` (`schema_version`, `runtime: auto`, `project`). A second run,
+or an existing `scm.yaml`, is exit 5 (`INVALID_INPUT`) and the message
+contains `already initialized`. A file path is exit 5. `--json` `data` is
+`command` (`init`), absolute `path`, `project`, and absolute `config`.
+Human output is `project`, `path`, and `config`.
+
+## Rust `scm doctor`
+
+```text
+scm doctor [--registry FILE] [--json]
+```
+
+Exits 0. `--json` `data` is `command` (`doctor`), `scm`, `implementation`
+(`rust`), `ort` (whether that feature was compiled in), `cache_dir`,
+`cache_writable`, `os`, `arch`, and `tokens`. `cache_dir` matches
+`scm predict --cache` (`SCM_CACHE_DIR` or `~/.cache/scm/embeddings`).
+`cache_writable` is a probe file; failure is still exit 0. `tokens` names
+`HF_TOKEN` and `HUGGING_FACE_HUB_TOKEN` as `present` or `absent` (blank is
+absent). Values are never printed. Rust omits Python's `python`, `torch`, and `extras` fields.
+`ort_runtime` reports `available` and a `reason` (null on success, `not compiled` or `initialization failed` otherwise).
+`encoders` maps registry names to true when all pinned files match their sizes, false when a check fails, and null when there are no pins.
+It uses the same registry lookup as `encoders list` and the default `encoders pull` directory, including `SCM_ENCODERS_DIR`.
+An unavailable or invalid registry gives an empty `encoders` object.
+
+## Rust `scm cache`
+
+```text
+scm cache stats [--json]
+scm cache prune [--older-than DUR] [--max-size SIZE] [--encoder NAME]
+    [--fingerprint HEX] [--yes] [--dry-run] [--json]
+```
+
+Rust `scm cache stats` and `scm cache prune` match Python's flags, exit
+codes, and `--json` shapes. The cache root is `SCM_CACHE_DIR` or
+`~/.cache/scm/embeddings`. An empty `HOME` is unset, so the default root
+is `/.cache/scm/embeddings`.
+
+## Rust hub publish and pull
+
+```text
+scm hub publish MODEL_DIR --repo NAMESPACE/NAME [--private] [--leaderboard SWEEP.json] [--benchmark FILE] [--dry-run] [--json]
+scm hub pull REPO_ID --out DIR [--revision REV] [--json]
+```
+
+Publish always uses private repos. `--private` is optional and an existing
+public repo is refused. Safetensors use Git LFS. `--dry-run` prints the file
+list and generated card without connecting to the Hub. The card uses
+manifest metrics and, when available, a sweep leaderboard. As in Python,
+`--benchmark FILE` takes precedence and generates a benchmark card, or
+`benchmark.json`, `repro.json`, and `results.json` are searched in order in
+the model directory and then its parent. A missing explicit file is
+`NOT_FOUND`. Invalid benchmark JSON is `INVALID_INPUT`.
+
+Rust pull downloads `manifest.json`, `features.safetensors`,
+`head.safetensors`, `scm-cli.json`, and `README.md` into `--out` and checks
+the directory with `Model.load`. A listed path that is absolute or contains
+`..` is refused before a file is written, including a path on a later tree
+page. `--out` must be a new or empty directory and must not be a symlink. A
+missing repo is exit 4 (`NOT_FOUND`). A bad repo id, revision, or artifact
+is exit 5 (`INVALID_INPUT`). `--json` data is `command` (`hub.pull`),
+`repo_id`, `revision` (null when omitted), `model_dir`, and `artifact_id`.
+Human output shows `repo`, `artifact_id`, and the model path. One redirect is
+followed when the target is the Hub endpoint or a `huggingface.co` / `hf.co`
+host. A Git LFS pointer is replaced by the batch download. The token is a
+header and is never printed. Tests use mock Hub responses.
+
+## Rust jobs
+
+```text
+scm jobs [list] [--json]
+jobs status JOB_ID [--json]
+jobs cancel JOB_ID [--json]
+```
+
+On Linux, `scm train DATA.csv [--detach] [--json]` can launch a background job.
+Rust sweep, embed, evaluate, retrain and learning-curve also accept `--detach`.
+It returns `command`, `job_id` and `state: "running"` or prints `job ID started`.
+Python has neither CLI jobs nor `--detach`.
+
+JSON files under `$SCM_HOME/jobs` (`SCM_HOME`, or `~/.scm/jobs`). `list` prints
+id, command, state, and started. `status` prints one record. Detached jobs log to
+`ID.out` and `ID.err` and record UTC start time, PID and PID start time.
+State is running, succeeded, failed or cancelled. Status includes available
+`progress` (stage, done, total, message), `result` (command data), or `error`
+(code, message, optional hint and details).
+Job records and completed `.err` logs are redacted like CLI output.
+Cancel checks the Linux process start time before sending SIGTERM. The worker
+records cancellation at its next checkpoint.
+
+## Progress and interrupts
+
+With `--json`, both CLIs automatically emit [progress JSONL](../contracts/cli/progress.json)
+on stderr with `event`, `job_id`, `stage`, `done`, `total`, UTC `timestamp` and
+optional `message`. Human output is `stage: done/total message` on a stderr TTY.
+Rust emits embedding events for train, embed and raw evaluate, and trial events
+for train and sweep. Python sweep also emits embedding events.
+Interrupts exit 130 at Rust checkpoints (SIGINT/SIGTERM on Unix, Ctrl-C/Ctrl-Break
+on Windows) or on Python KeyboardInterrupt.
+
+## Rust `scm train`
+
+```text
+scm train DATASET [--preset NAME] [--out DIR] [--folds N] [--seed N]
+    [--batch-size N] [--device NAME] [--modality NAME] [--task TASK]
+    [--time-budget DUR] [--max-trials N] [--max-threads N] [--max-memory SIZE]
+    [--json] [--detach]
+```
+
+Pass a labeled CSV or Parquet file, such as `data.csv`. Train imports the
+file under `--out/dataset`, fits tabular passthrough and a head, and writes
+the model under `--out/model`. For an already imported dataset or a directory
+of precomputed features in `data.csv`, see [sweep](#rust-scm-sweep).
+`--out` defaults to `sweeps/<preset>`.
+
+Train shares the `app_baseline` preset with sweep. Defaults are 5 folds,
+seed 42, batch size 16, device `auto`, and task `auto`. The task parser
+accepts `auto`, `classification`, `regression`, `similarity`, and
+`quality-scoring`. Similarity reaches the unimplemented text-pair
+encoding path. Anomaly detection is rejected during task validation.
+Help lists `--stub-encoder`, which tabular training rejects.
+
+## Rust `scm sweep`
+
+```text
+scm sweep DATASET_DIR [--preset NAME] [--out DIR] [--folds N] [--detach]
+    [--task auto|classification|regression|quality-scoring|anomaly-detection|
+            similarity] [--seed N] [--batch-size N]
+    [--device NAME] [--modality tabular|text|image|audio|fusion] [--time-budget DUR]
+    [--max-trials N] [--max-minutes N] [--max-threads N] [--max-memory SIZE]
+    [--optimize-for OBJECTIVE] [--embeddings FILE] [--right-embeddings FILE] [--split NAME] [--feature-ops JSON] [--json]
+```
+
+`DATASET_DIR` holds `data.csv` (the last column is the target) or an
+imported dataset (`items.parquet`). `--task auto` is regression when every
+target is finite and at least one is fractional, and classification otherwise,
+including integer labels. The default and only preset, `app_baseline`, uses
+grid search. Classification tries `logreg`, `ridge`, `knn`, `prototype`, `rf`,
+`mlp`, `svc`, `lightgbm`, and `xgboost` in that order. The grids match Python,
+including the preset's SVC point (`C=10`, `probability=true`). SVC uses Platt
+scaling for probability metrics and exports calibrated probabilities for
+`scm predict`. Regression, similarity,
+quality scoring, and anomaly detection try `ridge`, `rf`, `mlp`, `lightgbm`, and
+`xgboost`. The Rust kNN trainer supports classification.
+LightGBM uses four boosting rounds, up to four leaves per tree, and at least
+one sample per leaf. XGBoost uses four boosting rounds and a maximum tree
+depth of three.
+MLP uses four ReLU hidden units and 20 full-batch training epochs at learning
+rate 0.2. As in Python's sweep, a classification
+training fold with only one class fails the trial with `single-class training
+fold`; the sweep records it as failed and continues with the other trials.
+MLP, LightGBM, and XGBoost winners export probabilities for classification
+and scalar scores for regression.
+An unknown preset is exit 5 (`INVALID_INPUT`) with
+`unknown sweep preset 'NAME'; expected one of app_baseline`.
+
+Folds come from `scm-sweep` (`stratified`, or `kfold`
+for regression). The primary metric is classification `accuracy` and
+regression `rmse`. `--max-threads` (1 to 1024) sets `OMP_NUM_THREADS`,
+`OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`, `NUMEXPR_NUM_THREADS`, and
+`VECLIB_MAXIMUM_THREADS` during the fit. `--max-memory` sets training memory
+estimate caps for RF, MLP, LightGBM, and XGBoost during folds and refits,
+and caps process virtual address space on supported platforms. These trainers default to 1 GiB.
+The MLP estimate covers input copies, activations, residuals, and weights.
+`--out` defaults to `./scm-models` and `--time-budget` defaults to `5m`.
+`--max-minutes` stops launching trials after the given number of minutes.
+`--optimize-for` takes an objective alias or a JSON mapping of signed weights.
+By default the best trial is refit on every row
+and written as a §7.4 artifact in `model_dir` (`manifest.json`,
+`features.safetensors`, `head.safetensors`). `best.json` is not written;
+`manifest.sweep` holds the trial id and `head.family` the family. The
+encoder name stays `precomputed` for `data.csv` and `--embeddings`, with a
+content-hash fingerprint. A cached `scm embed` run records that encoder's
+name and fingerprint. Without `data.csv`, vectors come from the
+embeddings cache (`SCM_CACHE_DIR`, otherwise `~/.cache/scm/embeddings`) when
+one encoder fingerprint contains every item `content_sha256`, in `item_id`
+order. `--embeddings FILE` is an `.npy` or safetensors matrix aligned with
+`data.csv` rows or with `items.parquet`. A raw modality with neither a cache nor
+`--embeddings` is exit 6 (`NOT_IMPLEMENTED`); run `scm embed` first. `--json`
+is one `output.json` document with the Python train data keys (`source_dir`
+as passed; `dataset_dir`, `sweep_dir`, `sweep_json`, and `model_dir`
+absolute). Progress is `progress.json` NDJSON on stderr. Human stdout is the
+leaderboard table, then `sweep.json: <path>` and `model: <path>`.
+
+Quality scoring uses numeric labels and RMSE. Anomaly detection uses numeric
+labels (positive values indicate anomalies), stratified folds, and AUROC.
+This sweep path was verified with a numeric-label `data.csv`.
+Similarity uses Spearman correlation. Supply left and right matrices using
+`--embeddings` and `--right-embeddings`, or use cached side hashes from a
+similarity dataset. The preset has no families for reranking and relevance
+scoring, which return exit 5 (`INVALID_INPUT`).
+
+Pass `--split cv` to use the fold assignments written by `scm dataset split`.
+The named entry in `splits/splits.json` supplies the fold count and membership.
+This mode uses cached embeddings or `--embeddings` in non-excluded
+`items.parquet` order. With a holdout, the best trial is refit on the
+holdout training rows. Each trial also scores the holdout test rows and records
+`holdout_metrics` in `trials.jsonl`.
+
+The preset defaults to L2 normalization for non-tabular, non-fusion inputs.
+Override the preset with an ordered feature chain using
+`--feature-ops '[{"op":"zscore"},{"op":"pca","n_components":4,"whiten":true}]'`.
+Each trial uses the chain under `config.features.ops`. Supported ops are
+`l2_normalize` (alias `l2`), `zscore`, `select`, and `pca`.
+Each fold fits on its training rows. The output model stores the fitted
+chain from the final refit and applies it during prediction.
+
+## Rust `scm evaluate`
+
+```text
+scm evaluate MODEL DATA [--max-threads N] [--latency] [--json] [--detach]
+```
+
+`MODEL` is a directory with `manifest.json`, a directory that contains
+`model/` or `model-stub/` (the first wins), or a sweep directory
+(`sweep.json`) whose parent contains that model. A missing path is exit 4
+(`Model not found: ...`, hint `Pass a directory that contains
+manifest.json`). A path that exists and is not a directory is exit 5
+(`Model is not a directory`). Any other directory is exit 4 with the same
+hint.
+
+`DATA` accepts an embeddings directory with `data.csv` (target last), or,
+with fitted tabular state, a labeled CSV/Parquet file (`label` column) or
+an imported dataset (`dataset.json` and `items.parquet` with `features`).
+Parquet supports Snappy, LZ4 (raw and Hadoop), Brotli, and gzip; Zstandard is not
+enabled in Rust yet (its C build breaks the Windows cross-check).
+Other raw encoders return the Rust `predict` `NOT_IMPLEMENTED` error.
+Rust uses the saved transform and fresh-cache counts. Python refits on
+`DATA`, which can change scores, and reports actual cache writes and skips.
+
+Classification uses `scm-eval`. `metrics` includes `accuracy` and
+`macro_f1`. `per_class` maps each label to `precision`, `recall`, `f1`, and
+`support`. `confusion_matrix` has `labels`, `counts`, `normalized_true`,
+`normalized_pred`, and `normalized_all`. A label outside the model is exit
+5 (`labels not in the model: ...`, hint `Pass data whose labels are a
+subset of the model`). Regression reports the `scm-eval` regression map,
+including `rmse` and `mae`, and omits `per_class` and `confusion_matrix`.
+Another task is exit 6 (`evaluate does not score <task> yet`, hint `Pass a
+classification model`). More than one manifest encoder is exit 6
+(`evaluate supports exactly one encoder`).
+
+`--max-threads` is 1 to 1024 and sets `OMP_NUM_THREADS`,
+`OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`, `NUMEXPR_NUM_THREADS`, and
+`VECLIB_MAXIMUM_THREADS` for the score. A bad value is exit 5. Human stdout
+is `task:`, `rows:`, one `name: value` line per metric (`accuracy` and
+`macro_f1` first, then `rmse` and `mae` when present), the label table, and
+`confusion`. `--json` data is `command` (`evaluate`), absolute `model_dir`,
+`dataset` as passed, `task`, `n_rows`, `n_embedded`, `n_skipped`,
+`schema_version` 1, and `metrics`, plus `per_class` and `confusion_matrix`
+for classification.
+
+Rust-only `--latency` reports `threads` (`--max-threads` or 1), `hardware_profile` (`local`), and
+`encoder_ms_p50`, `encoder_ms_p95`, `head_ms_p50`, `head_ms_p95` (batch size 1, 20 warm-ups, 200 measurements).
+
+## Rust `scm export`
+
+```text
+scm export MODEL --out PATH [--force] [--json]
+```
+
+Help lists the global `--detach` flag. Export rejects it with exit 2.
+`MODEL` resolves the same way as Rust `scm evaluate`. The bundle copies
+that directory's regular files, skipping dotfiles and symlinks:
+`manifest.json`, `features.safetensors`, and `head.safetensors`. The copy
+is staged in a sibling temp directory, checked with `Model::load`, and
+renamed into `PATH`. A returned error removes the temp directory and leaves
+an existing `PATH` in place. `scm predict` and `scm evaluate` read the
+bundle the same way they read the source. There is no ONNX or skops target.
+
+If `PATH` is the model, contains it, or is inside it, export is exit 5:
+`refusing to overwrite the source model`, hint `Pass a --out that does not
+contain the model and is not inside it`. A symlinked `PATH` is refused even
+with `--force` (`refusing to replace a symlinked <path>`, hint `Pass a new
+--out directory`). An existing `PATH` without `--force` is exit 5 (`<path>
+already exists`, hint `Pass --force to replace it`). With `--force`, `PATH`
+may be empty or a previous export: `Model::load` succeeds, and every child
+is a regular file named `manifest.json`, `features.safetensors`,
+`head.safetensors`, `scm-cli.json`, or `README.md`. Any other tree is exit
+5 (`<path> exists and is not a model export`, hint `Pass a new directory,
+an empty directory, or a previous export`) and is left intact. A `PATH`
+that exists and is not a directory, or a parent that cannot be created, is
+exit 7. The non-directory message is `--out exists and is not a directory`.
+
+Human stdout is `exported <model_dir> -> <out>` plus one `name`, `sha256`,
+`bytes` line per file. `--json` data is `command` (`export`), absolute
+`model_dir`, absolute `out`, and `files` sorted by relative path. Each file
+is `name`, `sha256` (64 lowercase hex), and `bytes`. `manifest.json` is
+always present. A corrupt model is exit 5, the same load path as `scm
+predict`.
+
+## Rust serve
+
+```text
+scm serve MODEL [--host HOST] [--allow-remote] [--port PORT] [--max-body-bytes N] [--json]
+```
+
+This command is Rust-only. Python has no HTTP server. `MODEL` resolves like Rust
+`scm evaluate` and is verified before binding. The default is `127.0.0.1:8000`.
+Port `0` picks a free port. A host that resolves to a non-loopback address is
+refused with `INVALID_INPUT` unless you pass `--allow-remote`. A non-loopback
+bind prints a warning because the server has no authentication or TLS. Startup prints
+`serving MODEL_DIR on http://HOST:PORT` or a JSON success envelope with
+`data.url` and `data.model_dir`. Routes return `application/json`.
+Every request must have exactly one `Host` header. Unless `--allow-remote` is set,
+its value must match the bound IP literal, `localhost`, or the exact `--host` value,
+with an optional port matching the bound port. If present, `Origin` must match
+`http://` followed by the request's `Host` value, even with `--allow-remote`.
+Both checks are case-insensitive.
+
+The server handles up to 16 concurrent connections and one request per connection,
+with separate 10-second deadlines for reading the whole request and writing the
+whole response. Request heads are limited to 16 KiB and 32 headers. Responses
+411, 413, and 431 close the connection without reading the body. Excess connections
+receive 503.
+
+| Route | Request and response |
+| --- | --- |
+| `GET /health` | `{"status":"ok"}` |
+| `GET /model/info` | `model_dir`, `task`, `input_modality`, `encoders` (names), `head_family`, `schema_version`, and `labels` for classification |
+| `POST /predict` | Send `{"row":{"column":"value"}}` for a fitted tabular model or `{"embedding":[0.1,0.2]}` for a single-encoder model. Returns `{"model_dir":"...","prediction":{...}}`. |
+| `POST /predict/batch` | Send `{"rows":[{"column":"value"}]}` for a fitted tabular model or `{"embeddings":[[0.1,0.2]]}` for a single-encoder model. Returns `{"model_dir": "...", "predictions": [...]}`. |
+
+Send exactly one input key. Arrays must be non-empty. Tabular cells accept strings,
+numbers, booleans, and null (an empty CSV cell). Prediction rows mirror Python
+`scm predict --json` (`input`, `label`, optional `probabilities`). Single-input IDs are
+`row:0` and `embedding:0`. Batch IDs start at `rows:0` or `embeddings:0`.
+
+| HTTP status | Error code | Condition |
+| --- | --- | --- |
+| 400 | `INVALID_INPUT` | Malformed head or JSON, missing or duplicate Host, or other invalid input |
+| 403 | `INVALID_INPUT` | Host is disallowed or Origin does not match |
+| 404 | `NOT_FOUND` | Unknown route |
+| 405 | `INVALID_INPUT` | Method unsupported by the route |
+| 411 | `INVALID_INPUT` | POST requires Content-Length |
+| 413 | `INVALID_INPUT` | Body exceeds `--max-body-bytes` (16 MiB by default) |
+| 431 | `INVALID_INPUT` | Request head exceeds 16 KiB or 32 headers |
+| 501 | `NOT_IMPLEMENTED` | Raw input without fitted tabular state, or an unsupported model operation |
+| 500 | `INTERNAL` | Other server errors |
+| 503 | `INTERNAL` | Server is busy |
+
+Errors use `{"error":{"code":"CODE","message":"MSG"}}`.
+
+### Container (local only)
+
+Build the image from the repository root and mount a model directory read-only.
+
+```bash
+docker build -t scm-serve .
+docker run --rm -p 127.0.0.1:8000:8000 -v "$PWD/model:/model:ro" scm-serve
+```
+
+Inside the container, the server binds to `0.0.0.0:8000` with `--allow-remote`.
+Publish the port on `127.0.0.1` on the host because the server has no authentication
+or TLS. The Origin check still applies. This project publishes no container image.
+`scripts/docker_context_check.sh` (run by `scripts/ci.sh`, no Docker needed) checks that `.dockerignore`
+keeps every build input and that the builder-stage `COPY` lines cover them; `--build` assembles only those
+`COPY` sources and runs the release build there.
+
+## Rust `scm leaderboard`
+
+```text
+scm leaderboard SWEEP_DIR [--json]
+```
+
+`SWEEP_DIR` is a sweep directory or a `sweep.json` path, same as Python.
+The command reads `sweep.json` and `trials.jsonl` and uses the same
+min-max ranking as an earlier Python implementation. Human stdout is
+
+```text
+rank	trial_id	score	primary	family
+```
+
+followed by `sweep.json: <path>`. `--json` is one `output.json` document
+whose `data` contains `command`,
+`sweep_dir`, `sweep_json`, `best_trial_id`, `primary_metric`, `objectives`,
+`rows`, and `task` / `task_auto` when `train.json` beside the sweep records
+them. A missing sweep is exit 4 (`NOT_FOUND`). Rust `scm sweep` is
+documented above.
+
+## Model directory
+
+A portable model directory holds `manifest.json`, `features.safetensors`,
+and `head.safetensors`. Rust `scm predict` takes the directory via
+`--model DIR` and can score supplied embeddings from a stub artifact.
+The `--stub-encoder` flag on retrain selects the stub cache.
+Prediction output includes `integrity`. A head with `encoder_mode` set
+to `stub` or `real` is `current`. A head without the key is `legacy`.
+
+Predict checks the manifest head sha256 before it parses
+`head.safetensors`. A changed byte is `head file sha256 mismatch`. A head
+whose metadata `layout` is not the manifest layout is refused by
+`Model.load` and by predict.
+
+Symlinks are refused. Train refuses a model directory that is itself a
+symlink before anything under `<out>` is rewritten. Load refuses a
+symlinked `manifest.json`, `head.safetensors`, or `features.safetensors`
+inside the directory. The error names that path.
+
+Publish leaves `.<name>.<pid>.<ns>.bak` when a replace is killed and
+`renameat2` exchange is unavailable. The next `Model.load`, `scm predict`,
+or `scm train` moves that backup back only when the model directory is
+missing and `pid` is not running on this host. A live pid's `.bak` or
+`.tmp` stays put. After a restore, dead-pid `.tmp` siblings are removed.
+A pid above the signed 32-bit range is ignored. If the backup cannot be
+renamed, the error is `could not recover <name>` with the directory name
+only, and predict reports `INVALID_INPUT`. A missing directory with no
+dead backup is still `NOT_FOUND`.
+
+## Models
+
+`scm models` reads `$SCM_HOME/registry.json`. `SCM_HOME` is that
+directory when set and non-blank, otherwise `~/.scm`. `scm train`
+registers the exported model after writing it. If the index cannot be
+written, train still exits 0: `data.registered` is false, and stderr
+plus the JSON `warnings` array say `model not registered:`.
+`scm models` with no subcommand exits 2 with clap usage text.
+
+List, show, and `--json` use one field order: `id`, `path`, `task`,
+`encoder`, `metrics`, `dataset_fingerprint`, `created_at`, `parent`. `id` is the
+manifest `artifact_id`. `task` is `task.type`. `encoder` is the first
+encoder name. `metrics` is `metrics.val` (human lines join `name=value`
+in sorted key order). `dataset_fingerprint` is `dataset.version`.
+`created_at` is the manifest timestamp. `parent` is the artifact id this
+model was retrained from, or empty. `list` prints that header even
+when the index is missing, and does not create `SCM_HOME`. `--json`
+data is `command` (`models.list`, `models.show`, or `models.rm`) plus
+`models`, `model`, or `id` and `path`.
+
+`scm models show ID` prints one `field: value` line per column. An
+unknown id is `NOT_FOUND`. `scm models rm ID` without `--yes` is
+`USAGE` (`scm models rm requires --yes`) and deletes nothing, including
+when the id is unknown. Stored paths are absolute and already resolved.
+With `--yes`, deletion removes that real directory only when
+`manifest.json` is an SCM model manifest whose `artifact_id` is the id
+being removed. A relative path, another model's directory, or any other
+manifest is `INVALID_INPUT` and the row stays. Siblings and the sweep
+stay. A symlink is not followed. A missing directory is only dropped
+from the index.
+
+Writers lock `$SCM_HOME/registry.lock` and replace `registry.json`
+atomically. Concurrent registration does not drop a row. A corrupt
+index is `INVALID_INPUT` and is not rewritten.
+
+The Rust CLI shares this index format and supports list, show, and rm on Unix.
+Rust tabular train and retrain register their exported models. Clap formats
+argument errors as text. Rust emits compact JSON with sorted object keys and
+displays stored strings directly. Python applies secret and human path redaction.
+Rust treats dangling index symlinks as corrupt and uses its own I/O error
+mapping. Its decoder rejects nonstandard constants, lone surrogate escapes,
+and out-of-range numbers. It reads a bare JSON `-0` as negative zero.
+Rust validates removal manifests with its typed loader. Python uses Pydantic.
+
+## `learning-curve` (Rust CLI)
+
+The Rust-only subcommand `scm learning-curve MODEL DATASET [--n N]... [--seed S] [--cache DIR] [--json] [--detach]`
+reports holdout accuracy for an imported classification dataset using cached
+embeddings. Defaults are 1, 2, 4, and 8 samples per class and seed 0. A count is
+omitted if any class has no holdout rows. The default cache is `embeddings`
+next to the model directory, or `embeddings-stub` for a model with a stub sidecar.
+If the fingerprint directory is absent at that root, the command resolves a
+single nested `<cache_key>/<fingerprint>` match. Python defaults to `SCM_CACHE_DIR`.
+LightGBM runs in Rust and has no Python parity reference. Regression returns
+`NOT_IMPLEMENTED`. Before refitting, the command verifies the model artifact
+read-only, checking SHA-256 digests, symlinks, and the encoder registry.
+
+## `retrain` (Rust CLI)
+
+`scm retrain MODEL DATASET_DIR [--out DIR] [--cache DIR] [--stub-encoder] [--seed S] [--curve] [--json] [--detach]`
+refits a single-encoder classifier on a folder-per-class image dataset. Rust
+requires a model directory. It registers the refit with the source artifact ID as its parent.
+Non-classification tasks and fitted encoder state return `NOT_IMPLEMENTED`.
+`--out` defaults to `retrain` and `--seed` defaults to 0.
+
+Populate the embedding cache first. Cache misses return `NOT_IMPLEMENTED`.
+The default cache is `embeddings` or `embeddings-stub` next to the source model,
+falling back to `--out`. Default lookup supports one nested cache key.
+
+Rust uses its stratified dataset splitter for 2-fold CV (D2), so accuracy can
+differ from sklearn's `StratifiedKFold`. As in Python, the manifest records the
+score in `metrics.val`, with `train_accuracy` when a class has just one item,
+and records sweep and trial IDs `refit` and `t-0000`. CV split counts and
+per-metric fold counts belong to Python's internal trial metadata and are absent
+from both model manifests. IDs and fitted heads follow the Rust writers. A stub
+retrain writes the `scm-cli.json` sidecar and head `encoder_mode` `stub`, so
+Python `Model.load` accepts it.
+
+## Audio waveforms
+
+Raw audio waveform encoding with CLAP is planned for Rust. Models with an
+audio encoder can score supplied or cached embeddings.
+
+## Leaderboard columns
+
+`scm train` and `scm leaderboard` print a human table:
+
+```text
+rank	trial_id	score	primary	family
+```
+
+`primary` is the raw value of the task primary metric. For `scm train`
+that metric follows `--task`: classification `accuracy`, regression and
+quality-scoring `rmse`, similarity `spearman`. `score` is not that metric. Each objective
+axis is min-max normalized over the ok trials that have a finite value
+on every axis, then combined as the sum of `weight * normalized`. A
+higher score ranks first. Positive weights maximize and negative weights
+minimize.
+
+An axis with no spread normalizes to 0.0. That is a single ok trial, or
+every ok trial sharing the same value on that axis. A one-trial or
+otherwise degenerate run can therefore show `score` 0.0 while `primary`
+is the real metric, including a perfect 1.0. The 0.0 is the normalized
+rank key, not a failed trial and not the primary metric.
+
+## Historical bench report
+
+This command is unavailable in the current Rust CLI.
+
+`python -m scm.cli bench report` renders `benchmarks/docs/REPORT_TEMPLATE.md` from a
+benchmark config, `sweep.json`, and `trials.jsonl`. It does not download
+models or datasets. `--out` writes the same text the command shows. Human
+output is fully redacted. `--json` drops secrets and keeps absolute paths,
+and that string is both the file and `data.markdown`.
+
+## Historical bench run
+
+This command is unavailable in the current Rust CLI.
+
+`python -m scm.cli bench run CONFIG.yaml --tier smoke|nightly|full` resolves that config,
+embeds the first registered encoder that is not pending, sweeps the families
+that have a local trainer, writes a latency sidecar, and renders
+`<sweep>/report.md`. That file is fully redacted, the same way as human
+`bench report --out`. `--out` defaults to `benchmarks/runs/<run_id>/`. The
+run id is `bench-<utc>-<sha7>`. Without `--git-sha`, the sha is
+`git rev-parse HEAD`; if that fails, the command exits `USAGE`. A non-image
+dataset and a config whose encoders are all pending exit `NOT_IMPLEMENTED`.
+Smoke runs cap trials at `min(budget, 4)` and record that cap in `run.json`.
+An unknown `--tier` is `USAGE`. Only sampled images are written.
+
+Runs use the local CPU. An existing `<out>/run.json` is `INVALID_INPUT`
+before the dataset is resolved. The
+hint is `use a new --out`. The record is created with an exclusive create
+(`open` mode `x`) so a second run cannot replace it. The same refusal
+covers two default runs that share a UTC second and a git sha.
+
+A suite file runs its members in order on the single-config path. Member
+configs are `benchmarks/configs/<id>.yaml` when the suite lives in
+`suites/`. Each member uses its own tier. `--tier` is stored on the suite
+record and does not override that tier. One `run_id` and git sha are shared.
+`sweep_id` is `<run_id>--<id with / replaced by _>`. Each member is written
+under `<out>/<id with / replaced by _>/`. `<out>/run.json` lists every
+member in `configs` (`config_id`, `sweep_id`, `status`, `reason`, `report`,
+`exit_code`, `started_at`). Each member's `started_at` is the
+time that member started. Status is `ok` or `failed`; `skipped` is reserved.
+A member failure does not stop the rest.
+The process status is the worst member. Severity, highest
+first: `INTERNAL` (1), `TRAIN_FAILED` (7), `NOT_IMPLEMENTED` (6),
+`INVALID_INPUT` (5), `NOT_FOUND` (4), `UNKNOWN_COMMAND` (3), `USAGE` (2),
+then success (0). `INTERNAL` outranks `TRAIN_FAILED` even though its exit
+code is 1.
+
+## Historical bench parity
+
+This command is unavailable in the current Rust CLI.
+
+`python -m scm.cli bench parity` defaults to `--mode predict`. That mode scores one
+cached embedding matrix with Python `Model.predict` /
+`Model.predict_proba` and the Rust `scm predict --cache --keys` binary.
+`--cache`, `--keys`, and `--model FAMILY=DIR` are required for `linear`
+(`logreg`), `svc`, `knn`, `prototype`, `mlp`, and `rf`. A missing Rust
+binary is `NOT_FOUND` (exit 4). The default tolerance is `1e-5`. A family
+passes when every probability is within tolerance and every label matches.
+A miss still writes `parity.json` and `parity.md` and exits 7.
+
+`--mode train` fits the Python sklearn trainers and `scm._core.fit` on
+one built-in synthetic split. It does not read `--cache`. A build without
+`scm._core.fit` is `NOT_FOUND` (exit 4). A gate miss still writes the
+report and exits 7. Families, tolerances, and why `logreg` stays at
+1e-2 are `docs/bench-parity.md`.
+
+## Historical bench repro
+
+This command is unavailable in the current Rust CLI.
+
+`python -m scm.cli bench repro CONFIG_OR_SUITE.yaml --tier smoke|nightly|full` scores frozen
+embeddings on CPU. It does not go through `Sweeper`. Supported suites are the
+DINOv2 Table 8 probe and the M4 text MTEB suite.
+
+The DINOv2 suite (Oquab et al. 2023, arXiv 2304.07193) drives
+`scm.bench.dinov2_probe`: resolve, embed, probe, report. `python -m scm.cli bench run` on
+the same configs stays the ordinary SCM logreg sweep. The recipe, including
+class token versus CLS concatenated with average-pooled patch tokens, the C
+grid, and the defaults the paper does not state, is `scm.bench.dinov2_probe`.
+Paper accuracy is copied from the config baseline whose name contains
+`ViT-S/14`. Pass/fail is the band of 1.0 accuracy point. A miss of
+that band with no member errors exits 7 (`TRAIN_FAILED`). A member error
+still wins: the exit stays the worst member code, and the band miss sets 7
+only when every member itself succeeded. Each C logs `C`, validation
+accuracy, and elapsed time through the progress event (`evaluate` on stderr;
+NDJSON when `--json` is set). `predictions_sha256` on `run.json` and
+`repro.json` is sha256 of the test class codes in resolved-table order,
+encoded as contiguous little-endian int64. The reference suite is
+`benchmarks/configs/suites/dinov2_reference.yaml` (CIFAR-10 test, Oxford-IIIT
+Pets test, DTD split 1). An earlier Python implementation ran the full suite
+with this command.
+
+```text
+python -m scm.cli bench repro benchmarks/configs/suites/dinov2_reference.yaml --tier full
+```
+
+The M4 text suite is `benchmarks/configs/suites/m4_text_mteb.yaml`.
+Classification and STS rows use `scm.bench.mteb_probe` (logistic undersample
+and cosine Spearman). `minilm-l6` and `e5-small-v2` are scored;
+`bge-small-en-v1.5` stays pending. Banking77, Emotion, IMDB, and STS-B are
+gated at plus or minus 1.0 point. AG News and SST-2 are report-only.
+This command also comes from an earlier Python implementation.
+
+```text
+python -m scm.cli bench repro benchmarks/configs/suites/m4_text_mteb.yaml --tier full
+```
+
+If any of `<out>/run.json`, `<out>/repro_report.md`,
+or `<out>/repro.json` already exists, one `INVALID_INPUT` names every file
+that is present (`<paths> already exists; use a new --out`). The hint is
+`use a new --out`.
+`run.json` records `summary`, `n_member_errors`,
+`n_band_miss`, and `wall_clock`. `summary` is
+`N member error(s), M band miss(es), verdict pass|fail`.
+`n_member_errors` counts members that failed with an error. A malformed
+suite-member YAML does not abort the suite. `bench run` and `bench repro`
+both record that member with `status: failed`. On `bench repro` the row
+counts in `n_member_errors`. The CLI summary names that member file, plus
+the line and column when the parser reported them
+(`1 of 1 members failed (INVALID_INPUT): ~/qa/image/bad.yaml: line 2, column 4`).
+A band miss is not a member error. `n_band_miss` counts fits outside the
+1.0-point band.
+`wall_clock` is elapsed time as `Ns`, `NmNs`, or `NhNmNs` (`11h34m46s` for
+41686 seconds; a whole minute is `1m0s`). Each config row still has
+`predictions_sha256`. A suite member uses the tier on that member. `--tier`
+is stored on the record.
+
+Best-accuracy is the `accuracy` leaderboard winner (the task primary
+metric). Pareto-balanced is the `balanced` leaderboard winner (primary
+metric, `head_ms_p50`, and `head_bytes`). Published numbers are copied from
+`baselines` in the config. Each number is tagged `[cfg:...]` or `[src:...]`.
+A missing measurement is `n/a (reason)`.
+
+`--check` fails when a number has no tag, and when a published row's number
+has no `[src:...]`. `--check REPORT.md` checks that file and does not render.
+A file with no `[cfg:...]` or `[src:...]` tag is rejected. `--check SWEEP_DIR`
+checks the directory itself: `sweep.json` must be a sweep summary, and its
+trials file must be non-empty and well formed. A non-sweep directory, or a
+missing, empty, malformed, or wrong-shaped results file, exits non-zero.
+The error goes through the usual redacted CLI path and does not print a
+traceback. `--git-sha` stamps a checkout the sweep file cannot record. `--tier` selects
+a config tier the sweep file cannot record. `--json` puts the markdown in
+the usual success envelope.
+
+## `--json`
+
+| Stream | `--json` | human |
+| --- | --- | --- |
+| stdout | one `output.json` document | text |
+| stderr | `progress.json` NDJSON (`embed`, `sweep`, `evaluate`) | `scm:`, optional `hint:`, optional `details:` |
+
+Python `--json` disables tqdm and Hugging Face progress bars. Rust
+progress events are newline-delimited JSON on stderr. Stderr can also
+carry warnings. `predict` does not emit progress.
+
+A failure is `{"success": false, "error": {"code", "message", "hint"?, "details"?}}`.
+When `error.details` is a non-empty object, `--json` keeps it. The error
+object stays valid against `contracts/cli/error.json`. A failing Python benchmark suite
+keeps that code. Its hint is `see run.json under --out`, and `error.details`
+is the suite result with `exit_code` removed: `command`, `run_id`,
+`git_sha`, `tier`, `out`, `started_at`, `finished_at`, and
+`configs`. Each `configs` row is
+`config_id`, `sweep_id`, `status`, `reason`, `report`, `exit_code`,
+and `started_at`. The process status is that code:
+
+| exit | code | when |
+| --- | --- | --- |
+| 0 |  | success, help, version |
+| 1 | `INTERNAL` | unexpected failure |
+| 2 | `USAGE` | bad flags or missing arguments, including unknown commands in Rust |
+| 3 | `UNKNOWN_COMMAND` | unknown command in Python |
+| 4 | `NOT_FOUND` | dataset, sweep, model, or input path missing |
+| 5 | `INVALID_INPUT` | dataset, preset, modality, sweep, split, model, input, `--out`, time budget, trial cap, thread count, or memory cap rejected; `evaluate` label set outside the model; `export` when `--out` exists without `--force`, when `--force` targets a tree that is not empty and not a previous SCM export, or when `--out` is the model, contains it, or is inside it |
+| 6 | `NOT_IMPLEMENTED` | `bench run` with a non-image dataset or only pending encoders; `evaluate` on a task other than classification or regression, a multi-encoder model, or raw input for an unavailable encoder |
+| 7 | `TRAIN_FAILED` | embed, sweep, model export, or predict encoder load failed, a non-directory `--out`, a `--max-memory` cap the process cannot satisfy, a `bench repro` band miss with no member errors, or a `bench parity` tolerance miss; `evaluate` embed failure; `export` I/O (`--out` not a directory, or the parent cannot be created) |
+| 130 | | interrupt at a Rust checkpoint or Python `KeyboardInterrupt` |
+
+Human stderr is the redacted message (`scm: ...`), then `hint: ...` when
+there is a hint, then one `details:` line when `error.details` is
+non-empty. Human mode omits that `hint:` line when the redacted message
+already ends with the redacted hint, so a refused `--out` prints
+`use a new --out` once. `--json` still includes `hint`.
+Rust argument parsing errors use clap's text diagnostics, even with `--json`.
+
+A one-member Python benchmark suite that fails before the sweep prints this shape. `out` is
+redacted with the other detail strings:
+
+```text
+scm: 1 of 1 members failed (NOT_IMPLEMENTED)
+hint: see run.json under --out
+details: {"command": "bench.run", "run_id": "bench-20260101T000000Z-0123456", "git_sha": "0123456789abcdef", "tier": "smoke", "out": "~/qa/benchout", "started_at": "2026-01-01T00:00:00Z", "finished_at": "2026-01-01T00:00:01Z", "configs": [{"config_id": "text/a", "sweep_id": "bench-20260101T000000Z-0123456--text_a", "status": "failed", "reason": "non-image datasets are not run in this revision", "report": null, "exit_code": 6, "started_at": "2026-01-01T00:00:00Z"}]}
+```
+
+The message, the hint, and every string in `details`, dict keys included,
+are redacted in both modes. Human success text is redacted the same way, so
+a home path shows as `~` and a secret becomes `[redacted]`. `--json` success
+data hides those secrets and keeps absolute paths, so `model_dir` and
+`sweep_dir` can be passed back to the CLI. On `train` and `sweep` those
+fields, plus `dataset_dir` and `sweep_json`, are absolute even when
+`--out` was relative. `source_dir` stays the argument as passed. A secret
+that is the whole
+`model_dir` string is still redacted when that value is not an existing
+absolute path. A directory name that is a digit-bearing token is still
+redacted. In the Python CLI, the `datasets` library can print absolute paths on its own
+stderr; those lines are not CLI progress events and are not redacted.
+Python progress lines and `huggingface_hub` retry warnings also bypass
+that redaction. In error text
+and in human success text, a home path becomes `~`. `HF_HOME`,
+`HUGGINGFACE_HUB_CACHE`, `HF_HUB_CACHE`,
+`TRANSFORMERS_CACHE`, and `XDG_CACHE_HOME` become `$HF_HOME`,
+`$HUGGINGFACE_HUB_CACHE`,
+`$HF_HUB_CACHE`, `$TRANSFORMERS_CACHE`, and `$XDG_CACHE_HOME`. An
+environment value whose name contains `token`, `secret`, `password`,
+`authorization`, or `api_key`, and is at least 8 characters, becomes
+`[redacted]`. An existing absolute path is exempt, including a `~` path
+that expands to one. A relative value under one of those names is masked,
+including `*_PATH`, `*_FILE`, and `*_DIR`, so pass absolute paths there.
+Only a purely alphabetic value (letters, no digits or other characters)
+is matched as a whole token. For that value, `_` and `-` continue a word,
+and a segment between separators stays, so `huggingface` does not rewrite
+`/home/u/.cache/huggingface/hub`. That same alphabetic value is still
+masked standing alone or as `NAME=value`. Any other secret is replaced
+everywhere it occurs, including next to `_`, `-`, a letter, or a digit
+(`/tmp/run-<token>/model`, `x<token>`, `<token>9`, `%3D<token>`, and
+`input_value='<token>x'`). `--json` success output uses that secret pass
+only, so absolute paths remain. Human output then rewrites home and cache
+paths.
+`bench run` writes `<sweep>/report.md` with the full human redaction, and
+`bench report --out` writes the text for the mode it is in. In Python a value that
+is not JSON-native, such as a path, is
+stringified and then redacted. Non-finite floats are the JSON strings
+`"nan"`, `"inf"`, and `"-inf"`. Finite numbers, booleans, and null stay
+JSON values.
+
+`--json` may appear before or after the command, and only before a `--`.
+After `--` it is an operand (`scm predict --model DIR -- --json` reads a path
+named `--json`). Rust help and version output stay text with `--json`.

@@ -1,0 +1,14 @@
+# Suite manifest validated by contracts/schemas/benchmark_suite.json.
+# suite is full because the manifest schema has no separate audio name.
+schema_version: 1
+suite: full
+description: >-
+  M4 audio for clap-htsat. wav2vec2-base stays pending. Report-only: cited
+  MS-CLAP figures are not LAION clap-htsat and are not a gate. ESC-50 is a
+  fixed-head logreg C=1 5-fold CV with no family selection on test folds.
+  Speech Commands selects on validation only; macro-F1 is the 35 test classes.
+members:
+- id: audio/esc50
+  tier: full
+- id: audio/speech_commands_v2
+  tier: full

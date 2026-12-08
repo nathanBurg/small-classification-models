@@ -1,0 +1,84 @@
+{
+  "description": "Golden embedding cache written by Python for the Rust core reader. expected.json is documentation; it is not part of the cache format. embedding_key is derived and is not stored. created_at is metadata only.",
+  "fingerprint": "fd608f32921ae4e3a9a86dd12c3f57eb2ca60f6d358497d8541e7554d26cf27e",
+  "created_at": "2026-01-15T12:00:00Z",
+  "dim": 4,
+  "embedding_key_format": "sha256('scm-cache-v1|' + fingerprint + '|' + content_sha256)",
+  "shards": [
+    {
+      "name": "part-01KF0RDQG0248H248H248H248H.safetensors",
+      "created_at": "2026-01-15T12:00:00Z",
+      "backend": "transformers",
+      "backend_version": "4.46.0",
+      "items": [
+        {
+          "modality": "image",
+          "source": {
+            "bytes_hex": "616c706861"
+          },
+          "content_sha256": "8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8",
+          "embedding_key": "32f746647f293503a63e1e720e179650aab060217cfeb89c931b95f61bb3f0eb",
+          "vector": [
+            1.0,
+            2.0,
+            3.0,
+            4.0
+          ]
+        },
+        {
+          "modality": "audio",
+          "source": {
+            "bytes_hex": "6265746100"
+          },
+          "content_sha256": "0886078a3fb13154de36fc1cbfba52accdc234bb747f4e013fcc93006234674f",
+          "embedding_key": "e804392af53e28892e2e7d796aeed6dd9ea5fc89597d444f3240cbedf980f219",
+          "vector": [
+            0.5,
+            -1.0,
+            0.0,
+            8.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "part-01KF0RDQG048H248H248H248H2.safetensors",
+      "created_at": "2026-01-15T12:00:00Z",
+      "backend": "transformers",
+      "backend_version": "4.46.0",
+      "items": [
+        {
+          "modality": "text",
+          "source": {
+            "text": "caf\u00e9"
+          },
+          "content_sha256": "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e",
+          "embedding_key": "aa686fd326ebf900b05364bf8756501f2dcaa1458aa51edb08a5c8a4d1f8248b",
+          "vector": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        {
+          "modality": "tabular",
+          "source": {
+            "row": {
+              "b": 1,
+              "a": "x"
+            }
+          },
+          "content_sha256": "cdab067e9f3beb32d1252cfd63e492592fecbf591b0d08cadb24bb17f3864246",
+          "embedding_key": "6f38655909cddbd8bf1cb2be2432e1945ea9f07f26ee5d42e9429f47f27fa6a7",
+          "vector": [
+            0.25,
+            0.5,
+            0.75,
+            1.0
+          ]
+        }
+      ]
+    }
+  ]
+}

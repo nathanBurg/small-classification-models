@@ -1,0 +1,30 @@
+{
+  "encoding": "ieee754-binary32-hex",
+  "expected": {
+    "hex": "40400000408000004000000040400000",
+    "shape": [
+      2,
+      2
+    ]
+  },
+  "expected_labels": [
+    0,
+    1
+  ],
+  "input": {
+    "hex": "3f800000400000004080000040c0000040400000408000004000000040000000",
+    "shape": [
+      4,
+      2
+    ]
+  },
+  "labels": [
+    1,
+    0,
+    1,
+    0
+  ],
+  "note": "Labels are sorted. Means are exact for these dyadic inputs.",
+  "op": "class_means",
+  "seed": 53
+}

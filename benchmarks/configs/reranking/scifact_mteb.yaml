@@ -1,0 +1,96 @@
+# Benchmark config validated by contracts/schemas/benchmark_config.json.
+# Migrated from Wave 1 research. Unverified baselines stay null and say UNVERIFIED.
+schema_version: 1
+id: reranking/scifact_mteb
+protocol: mteb
+dataset:
+  hf_id: mteb/scifact
+  revision: 0228b52cf27578f30900b9e5271d331663a030d7
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+    test: test
+  license: 'card: unknown claims: CC BY 4.0 (allenai/scifact README, verified); abstracts corpus not re-checked
+    (BeIR/scifact card: CC BY-SA 4.0)'
+  license_class: permissive
+  benchmark_only: false
+  config_name: default
+  columns:
+    input: [queries, corpus]
+    label: qrels.score
+  notes: 'queries and corpus are data files at the pinned revision (queries.jsonl, corpus.jsonl), not
+    Hub configs and not columns of one split. The loader must pass them as data_files. Secondary metrics
+    present in the research notes but not in the contract registry, omitted from secondary_metrics:
+    recall@100. MTEB retrieval numbers are reported separately from the full BM25-reranking probe.'
+task:
+  type: reranking
+  primary_metric: ndcg@10
+  secondary_metrics: [mrr@10, map]
+encoders: [minilm-l6, e5-small-v2, bge-small-en-v1.5]
+pending_encoders: [bge-small-en-v1.5]
+sweep:
+  families: [ridge, lightgbm_lambdarank, logreg]
+  budget:
+    max_trials: 100
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1, 8]
+baselines:
+- name: BM25 (Anserini)
+  metric: ndcg@10
+  value: 0.665
+  verified: true
+  source: arXiv 2104.08663 (BEIR) Table 2
+  notes: lexical
+- name: BM25 + cross-encoder ms-marco-MiniLM-L-6-v2 (top-100)
+  metric: ndcg@10
+  value: 0.688
+  verified: true
+  source: arXiv 2104.08663 Table 2 (BM25+CE); CE model named in BEIR §/footnote
+  notes: rerank
+- name: all-MiniLM-L6-v2 dense retrieval
+  metric: ndcg@10
+  value: 0.6451
+  verified: true
+  source: MTEB results repo github.com/embeddings-benchmark/results SciFact.json
+  notes: MTEB retrieval
+- name: e5-small-v2 dense retrieval
+  metric: ndcg@10
+  value: 0.6885
+  verified: true
+  source: https://github.com/embeddings-benchmark/results/blob/6dc609bacf737ea0ddb3799008116f775df12eda/results/intfloat__e5-small-v2/external/SciFact.json
+  notes: MTEB retrieval
+- name: bge-small-en-v1.5 dense retrieval
+  metric: ndcg@10
+  value: 0.7128
+  verified: true
+  source: https://github.com/embeddings-benchmark/results/blob/6dc609bacf737ea0ddb3799008116f775df12eda/results/BAAI__bge-small-en-v1.5/external/SciFact.json
+  notes: MTEB retrieval
+- name: LLM reranker
+  metric: ndcg@10
+  value: null
+  verified: false
+  source: UNVERIFIED — to be measured by us
+  notes: UNVERIFIED — value intentionally null
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge]
+  tolerances: default
+report:
+  compare: [ndcg@10, mrr@10, map, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  smoke:
+    sampling: random
+    seed: 0
+    max_items: 300
+    note: 300 test queries over 5,183 docs; BM25 candidates computed locally
+  full:
+    sampling: random
+    seed: 0
+    note: 919 train qrels / 339 test qrels; 1,109 queries; 5,183 docs
+    max_items: 1258

@@ -1,0 +1,44 @@
+# DINOv2 Table 8 reference. Splits match image/oxford_pets. Probe: scm.bench.dinov2_probe.
+schema_version: 1
+id: reference/dinov2_oxford_pets
+protocol: full
+dataset:
+  hf_id: timm/oxford-iiit-pet
+  revision: 089695c834a7deb60505b7cc506672db1c31a6aa
+  gated: false
+  split: {kind: official}
+  split_map: {train: train, test: test}
+  license: 'card: cc-by-sa-4.0 CC BY-SA 4.0 (dataset card; VGG page https://www.robots.ox.ac.uk/~vgg/data/pets/ blocked our fetch — not re-checked)'
+  license_class: permissive
+  benchmark_only: false
+  config_name: default
+  columns: {input: image, label: label}
+  notes: Paper eval split is the Oxford-IIIT Pets test set (Table 8 accuracy, not CLIP mean-per-class). HF train is official trainval. Same hf_id, revision, and split_map as image/oxford_pets.
+task: {type: classification, primary_metric: accuracy}
+encoders: [dinov2-small]
+sweep:
+  families: [logreg]
+  budget: {max_trials: 45}
+  seed: 0
+# The Table 8 reproduction runs on the box CPU.
+hardware: {embed: box-8vcpu-x86_64, latency: box-8vcpu-x86_64, threads: [1, 8]}
+baselines:
+- name: DINOv2 ViT-S/14 linear probe
+  metric: accuracy
+  value: 0.951
+  verified: true
+  source: arXiv 2304.07193 (DINOv2, TMLR 01/2024) Table 8 (Pets)
+  notes: Table 8 Pets ViT-S/14 is 95.1. Class-token recipe is scm.bench.dinov2_probe, not Appendix B.3 CLS+mean.
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [logreg]
+  tolerances: default
+report:
+  compare: [accuracy, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  full:
+    sampling: stratified
+    seed: 0
+    note: official trainval 3680 / test 3669, same ceiling as image/oxford_pets
+    max_items: 7349

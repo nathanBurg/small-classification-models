@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "trial_id": "t-0042",
+  "status": "ok",
+  "config": {
+    "features": {
+      "encoders": [
+        {
+          "encoder_id": "dinov2-small",
+          "pooling": "pooler"
+        }
+      ],
+      "fusion": "none",
+      "ops": [
+        {
+          "op": "l2_normalize"
+        }
+      ]
+    },
+    "family": "svc",
+    "backend": "sklearn",
+    "params": {
+      "C": 10,
+      "kernel": "rbf",
+      "gamma": "scale"
+    }
+  },
+  "config_hash": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
+  "seed": 42,
+  "cv": {
+    "splits": "stratified-5fold",
+    "version": "sha256:abc123"
+  },
+  "limits": {
+    "max_threads": 8,
+    "time_limit_seconds": 300
+  },
+  "encoder_fingerprints": [
+    "499e1a1a7968224c9e9a99b785350f19f2032e7d4cbf38c10c6ebe87d64d268a"
+  ],
+  "cv_metrics": {
+    "accuracy": 0.931,
+    "macro_f1": 0.924
+  },
+  "cv_metrics_std": {
+    "accuracy": 0.008,
+    "macro_f1": 0.01
+  },
+  "holdout_metrics": null,
+  "head_bytes": 254812,
+  "head_ms_p50": 0.041,
+  "head_ms_p95": 0.065,
+  "encoder_ms_p50": 30.5,
+  "encoder_ms_p95": 35.2,
+  "hardware_profile": "box-8vcpu-x86_64",
+  "peak_rss_mb": 412.0,
+  "fit_seconds": 1.8,
+  "runtime": "python",
+  "error": null,
+  "cv_metrics_n_folds": {
+    "roc_auc": 3
+  }
+}

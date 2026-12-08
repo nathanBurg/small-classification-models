@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "name": "test-encoder",
+  "modality": "video",
+  "model_id": "test/model",
+  "revision": "abc123",
+  "pooling": "cls",
+  "dim": 384,
+  "dtype": "float32",
+  "backends": ["transformers"],
+  "license": "apache-2.0"
+}

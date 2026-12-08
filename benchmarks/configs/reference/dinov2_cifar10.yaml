@@ -1,0 +1,44 @@
+# DINOv2 Table 8 reference. Splits match image/cifar10. Probe: scm.bench.dinov2_probe.
+schema_version: 1
+id: reference/dinov2_cifar10
+protocol: full
+dataset:
+  hf_id: uoft-cs/cifar10
+  revision: 0b2714987fa478483af9968de7c934580d0bb9a2
+  gated: false
+  split: {kind: official}
+  split_map: {train: train, test: test}
+  license: 'card: unknown No explicit license on https://www.cs.toronto.edu/~kriz/cifar.html (Krizhevsky 2009 tech report); used universally for research'
+  license_class: unknown
+  benchmark_only: false
+  config_name: plain_text
+  columns: {input: img, label: label}
+  notes: Paper eval split is the CIFAR-10 test set (Oquab et al. 2023 Table 8, Chen et al. 2020). Same hf_id, revision, and split_map as image/cifar10.
+task: {type: classification, primary_metric: accuracy}
+encoders: [dinov2-small]
+sweep:
+  families: [logreg]
+  budget: {max_trials: 45}
+  seed: 0
+# The Table 8 reproduction runs on the box CPU.
+hardware: {embed: box-8vcpu-x86_64, latency: box-8vcpu-x86_64, threads: [1, 8]}
+baselines:
+- name: DINOv2 ViT-S/14 linear probe
+  metric: accuracy
+  value: 0.977
+  verified: true
+  source: arXiv 2304.07193 (DINOv2, TMLR 01/2024) Table 8 (C10)
+  notes: Table 8 C10 ViT-S/14 is 97.7. Class-token recipe is scm.bench.dinov2_probe, not Appendix B.3 CLS+mean.
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [logreg]
+  tolerances: default
+report:
+  compare: [accuracy, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  full:
+    sampling: stratified
+    seed: 0
+    note: official 50000 train / 10000 test, same ceiling as image/cifar10
+    max_items: 60000

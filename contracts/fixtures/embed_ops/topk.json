@@ -1,0 +1,47 @@
+{
+  "cases": [
+    {
+      "indices": [
+        [
+          3,
+          0,
+          2,
+          1,
+          4
+        ]
+      ],
+      "k": 5,
+      "name": "nan_inf",
+      "scores": {
+        "hex": "3f8000007fc000003f0000007f800000ff800000",
+        "shape": [
+          1,
+          5
+        ]
+      }
+    },
+    {
+      "indices": [
+        [
+          0
+        ],
+        [
+          0
+        ]
+      ],
+      "k": 1,
+      "name": "signed_zero",
+      "scores": {
+        "hex": "80000000000000000000000080000000",
+        "shape": [
+          2,
+          2
+        ]
+      }
+    }
+  ],
+  "encoding": "ieee754-binary32-hex",
+  "note": "NaN ranks as -inf, after every finite score including -inf. -0.0 ties with +0.0 and the smaller index wins.",
+  "op": "topk",
+  "seed": 53
+}

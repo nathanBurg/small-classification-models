@@ -1,0 +1,35 @@
+# Allow only the release build inputs. Keep the workspace members so Cargo
+# can load their manifests and discover targets.
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!contracts/
+contracts/*
+!contracts/encoders.json
+!contracts/metrics.json
+!benchmarks/
+benchmarks/*
+!benchmarks/hub_card_map.json
+!crates/
+crates/*/examples/
+crates/*/rustfmt.toml
+crates/scm-encoders/README.md
+crates/*/tests/
+
+# Cargo discovers these explicitly declared test targets by filename.
+!crates/scm-cli/tests/
+crates/scm-cli/tests/*
+!crates/scm-cli/tests/embed_ort.rs
+!crates/scm-encoders/tests/
+crates/scm-encoders/tests/*
+!crates/scm-encoders/tests/encode.rs
+
+# src unit tests in scm-models embed these oracle goldens.
+!crates/scm-models/tests/
+crates/scm-models/tests/*
+!crates/scm-models/tests/oracle/
+crates/scm-models/tests/oracle/*
+!crates/scm-models/tests/oracle/tabular_numbers.json
+!crates/scm-models/tests/oracle/xgb_cuts.json
+!crates/scm-models/tests/oracle/xgb_cuts_inputs.bin

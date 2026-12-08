@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "config_id": "image/eurosat",
+  "source": {
+    "kind": "python_scm_sweep",
+    "commit": "4b912e2b1ddaf09aa9d35892b5832d7b2c9a4b7e",
+    "finished_at": "2026-11-17T08:40:13+00:00",
+    "execution": "box CPU (8 vCPU x86_64), no Modal",
+    "wall_s": 3027.2,
+    "hf_id": "timm/eurosat-rgb",
+    "revision": "b4e28552cd5f3932b6abc37eb20d3e84901ad728",
+    "split": null,
+    "n_train": null,
+    "n_test": null,
+    "encoder": "dinov2-small",
+    "protocol": "SCM sweep: 5-fold CV on train, best-by-CV accuracy, that trial's holdout (refit on full train) scored on test",
+    "n_trials": 14,
+    "stop_reason": "None"
+  },
+  "task": "classification",
+  "primary_metric": "accuracy",
+  "tolerance_pt": 1.0,
+  "best": {
+    "family": "svc",
+    "cv": 0.9631481481481481,
+    "test": 0.9698148148148148
+  },
+  "families": {
+    "logreg": {
+      "cv": 0.9533333333333335,
+      "test": 0.9603703703703703,
+      "params": {
+        "C": 0.1,
+        "max_iter": 1000
+      }
+    },
+    "ridge": {
+      "cv": 0.9487037037037037,
+      "test": 0.9505555555555556,
+      "params": {
+        "alpha": 0.1
+      }
+    },
+    "linear_svc": {
+      "cv": 0.9472839506172839,
+      "test": 0.9555555555555556,
+      "params": {
+        "C": 0.1
+      }
+    },
+    "knn": {
+      "cv": 0.9232098765432099,
+      "test": 0.922037037037037,
+      "params": {
+        "n_neighbors": 5
+      }
+    },
+    "lightgbm": {
+      "cv": 0.9459259259259258,
+      "test": 0.947962962962963,
+      "params": {
+        "learning_rate": 0.05,
+        "min_child_samples": 20,
+        "n_estimators": 300,
+        "num_leaves": 31
+      }
+    },
+    "mlp": {
+      "cv": 0.951604938271605,
+      "test": 0.9553703703703704,
+      "params": {
+        "epochs": 200,
+        "hidden": 256,
+        "lr": 0.2
+      }
+    },
+    "svc": {
+      "cv": 0.9631481481481481,
+      "test": 0.9698148148148148,
+      "params": {
+        "C": 10.0,
+        "kernel": "rbf"
+      }
+    }
+  },
+  "runnable": "cached-embedding",
+  "skip_reason": "requires a local frozen embedding matrix (--eurosat-embeddings)"
+}

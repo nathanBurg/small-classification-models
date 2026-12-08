@@ -1,0 +1,200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/fixtures/valid/metrics_registry.json",
+  "title": "MetricsRegistry",
+  "description": "Minimal registry that satisfies the cross-reference rules, including an alias chain and a null range endpoint.",
+  "schema_version": 1,
+  "metrics": [
+    {
+      "name": "macro_f1",
+      "tasks": [
+        "classification"
+      ],
+      "direction": "maximize",
+      "range": [
+        0.0,
+        1.0
+      ],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Macro F1"
+    },
+    {
+      "name": "rmse",
+      "tasks": [
+        "regression",
+        "quality_scoring"
+      ],
+      "direction": "minimize",
+      "range": [
+        0.0,
+        null
+      ],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "RMSE"
+    },
+    {
+      "name": "ndcg@10",
+      "tasks": [
+        "reranking",
+        "relevance_scoring"
+      ],
+      "direction": "maximize",
+      "range": [
+        0.0,
+        1.0
+      ],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "NDCG at 10"
+    },
+    {
+      "name": "auroc",
+      "tasks": [
+        "anomaly_detection"
+      ],
+      "direction": "maximize",
+      "range": [
+        0.0,
+        1.0
+      ],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "AUROC"
+    },
+    {
+      "name": "spearman",
+      "tasks": [
+        "similarity"
+      ],
+      "direction": "maximize",
+      "range": [
+        -1.0,
+        1.0
+      ],
+      "needs_proba": false,
+      "needs_scores": true,
+      "description": "Spearman"
+    },
+    {
+      "name": "r2",
+      "tasks": [
+        "regression"
+      ],
+      "direction": "maximize",
+      "range": [
+        null,
+        1.0
+      ],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "R squared"
+    },
+    {
+      "name": "roc_auc",
+      "tasks": [
+        "classification"
+      ],
+      "direction": "maximize",
+      "range": [
+        0.0,
+        1.0
+      ],
+      "needs_proba": true,
+      "needs_scores": true,
+      "description": "ROC AUC, binary scores or multiclass probabilities"
+    },
+    {
+      "name": "roc_auc_ovo",
+      "tasks": [
+        "classification"
+      ],
+      "direction": "maximize",
+      "range": [
+        0.0,
+        1.0
+      ],
+      "needs_proba": true,
+      "needs_scores": true,
+      "description": "Multiclass one-vs-one ROC AUC"
+    },
+    {
+      "name": "balanced_accuracy",
+      "tasks": [
+        "classification"
+      ],
+      "direction": "maximize",
+      "range": [
+        0.0,
+        1.0
+      ],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Balanced accuracy"
+    },
+    {
+      "name": "accuracy",
+      "tasks": [
+        "classification"
+      ],
+      "direction": "maximize",
+      "range": [
+        0.0,
+        1.0
+      ],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Accuracy"
+    }
+  ],
+  "system_metrics": [
+    {
+      "name": "fit_seconds",
+      "direction": "minimize",
+      "unit": "seconds",
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Fit time"
+    },
+    {
+      "name": "head_bytes",
+      "direction": "minimize",
+      "unit": "bytes",
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Head size"
+    },
+    {
+      "name": "head_bytes",
+      "direction": "minimize",
+      "unit": "bytes",
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Head size"
+    }
+  ],
+  "optimize_for_aliases": {
+    "accuracy": [
+      "accuracy"
+    ],
+    "latency": [
+      "fit_seconds"
+    ],
+    "fast": [
+      "latency"
+    ],
+    "mean_per_class_accuracy": [
+      "balanced_accuracy"
+    ]
+  },
+  "default_primary": {
+    "classification": "macro_f1",
+    "regression": "rmse",
+    "reranking": "ndcg@10",
+    "relevance_scoring": "ndcg@10",
+    "quality_scoring": "rmse",
+    "anomaly_detection": "auroc",
+    "similarity": "spearman"
+  }
+}

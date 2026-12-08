@@ -1,0 +1,141 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Legacy local artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+/dist/*
+!/dist/install.sh
+!/dist/install.ps1
+!/dist/homebrew/
+!/dist/release/
+/dist/release/*
+!/dist/release/README.md
+downloads/
+eggs/
+.eggs/
+/lib/
+/lib64/
+parts/
+/sdist/
+var/
+# Legacy Python wheel output
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Legacy local environments
+.venv/
+uv.lock
+venv/
+/venv/
+/pyvenv.cfg
+ENV/
+env/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.local
+.envrc
+
+# Model weights and data (anchored to root)
+*.safetensors
+# Committed encoder golden subsets are small and license-clean (E5/E6).
+!tests/golden/**/*.safetensors
+!/crates/scm-cli/tests/fixtures/oracle/evaluate_tabular-model/*.safetensors
+!/crates/scm-cli/tests/fixtures/oracle/predict_tabular-model/*.safetensors
+!/crates/scm-cli/tests/fixtures/oracle/serve-model/*.safetensors
+!/crates/scm-cli/tests/fixtures/oracle/train-*-?/model/*.safetensors
+!/crates/scm-cli/tests/fixtures/oracle/train-*-?/embeddings/*/*/shards/part-00000000000000000000000000.safetensors
+!/crates/scm-cli/tests/fixtures/oracle/retrain-inputs/embeddings-stub/*/shards/*.safetensors
+!/crates/scm-cli/tests/fixtures/oracle/retrain-knn-model/*.safetensors
+!/crates/scm-cli/tests/fixtures/oracle/retrain-knn-0-model/*.safetensors
+!/crates/scm-cli/tests/fixtures/oracle/retrain-knn-17-model/*.safetensors
+!/crates/scm-cli/tests/fixtures/oracle/retrain-logreg-model/*.safetensors
+!/crates/scm-cli/tests/fixtures/oracle/retrain-logreg-0-model/*.safetensors
+!/crates/scm-cli/tests/fixtures/oracle/learning-curve-knn-model/*.safetensors
+!/crates/scm-cli/tests/fixtures/oracle/learning-curve-logreg-model/*.safetensors
+!/crates/scm-cli/tests/fixtures/oracle/learning-curve-inputs/embeddings-stub/*/shards/*.safetensors
+# Machine-local timings written beside a golden directory. Not a content pin.
+*.host_measurements.json
+*.onnx
+!crates/scm-encoders/tests/fixtures/tiny-image.onnx
+*.bin
+!crates/scm-encoders/tests/fixtures/audio/*.bin
+!tests/golden/encoders/minilm-l6/embeddings.bin
+!tests/golden/encoders/e5-small-v2/embeddings.bin
+*.pt
+*.pth
+*.ckpt
+*.h5
+*.hdf5
+*.pkl
+*.joblib
+*.skops
+
+# Data directories (anchored to root to avoid ignoring source packages)
+/data/
+/datasets/
+/models/
+/embeddings/
+/cache/
+/.cache/
+/examples/*/data/
+
+# HuggingFace cache
+~/.cache/huggingface/
+
+# Logs and outputs
+*.log
+/logs/
+outputs/
+runs/
+/artifacts/
+
+# Preserve contract fixtures, including any *.log test vectors.
+!contracts/fixtures/**
+!contracts/fixtures/**/*.log
+
+# Testing
+.coverage
+htmlcov/
+.hypothesis/
+
+# Documentation builds
+site/
+docs/_build/
+
+# Local archives
+*.whl
+
+# Secrets (NEVER commit these)
+*.pem
+*.key
+secrets/
+.secrets/
+
+!/crates/scm-sweep/tests/oracle/*/embeddings/*/shards/part-00000000000000000000000000.safetensors
+!/crates/scm-models/tests/oracle/xgb_inputs.bin
+!/crates/scm-models/tests/oracle/platt_inputs.bin
+!/crates/scm-models/tests/oracle/platt_prob_2.bin
+!/crates/scm-models/tests/oracle/platt_prob_4.bin
+
+!/crates/scm-models/tests/oracle/xgb_cuts_inputs.bin

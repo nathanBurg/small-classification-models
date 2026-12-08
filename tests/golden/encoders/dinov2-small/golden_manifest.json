@@ -1,0 +1,656 @@
+{
+  "manifest_version": 1,
+  "encoder": "dinov2-small",
+  "encoder_fingerprint": "d848696b6344ec278a7d1309e7cdbcc84c6b0cb6e7791de2596f323c733c5c67",
+  "created_at": "2026-10-19T00:00:00Z",
+  "seed": 0,
+  "item_count": 6,
+  "parity_item_count": 256,
+  "pooler_equals_cls": true,
+  "files": [
+    {
+      "path": "embeddings/edge-extreme.safetensors",
+      "sha256": "bc0712130feb8c60821d49c0254a51acdc34217c265f0b1f6cebd6e9278366d9",
+      "kind": "embeddings",
+      "tensors": [
+        {
+          "name": "cls",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "cls+mean",
+          "dtype": "float32",
+          "shape": [
+            768
+          ]
+        },
+        {
+          "name": "gap",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "last4",
+          "dtype": "float32",
+          "shape": [
+            1536
+          ]
+        },
+        {
+          "name": "mean",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "pooler",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        }
+      ]
+    },
+    {
+      "path": "embeddings/edge-gray.safetensors",
+      "sha256": "2466b999afbffcbc2e2f187cd9b2901d1a0608f839bc362d4dc7189d77a6f5c6",
+      "kind": "embeddings",
+      "tensors": [
+        {
+          "name": "cls",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "cls+mean",
+          "dtype": "float32",
+          "shape": [
+            768
+          ]
+        },
+        {
+          "name": "gap",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "last4",
+          "dtype": "float32",
+          "shape": [
+            1536
+          ]
+        },
+        {
+          "name": "mean",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "pooler",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        }
+      ]
+    },
+    {
+      "path": "embeddings/edge-large.safetensors",
+      "sha256": "6390bb09e323fe5313e6f34dd88541b9c1a0506006e089de65d2435870e0d2e0",
+      "kind": "embeddings",
+      "tensors": [
+        {
+          "name": "cls",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "cls+mean",
+          "dtype": "float32",
+          "shape": [
+            768
+          ]
+        },
+        {
+          "name": "gap",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "last4",
+          "dtype": "float32",
+          "shape": [
+            1536
+          ]
+        },
+        {
+          "name": "mean",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "pooler",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        }
+      ]
+    },
+    {
+      "path": "embeddings/edge-palette.safetensors",
+      "sha256": "9ad50bfe287a81677003aeb03ae94adde7748c8e6b52846bcf1da88ced9b3108",
+      "kind": "embeddings",
+      "tensors": [
+        {
+          "name": "cls",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "cls+mean",
+          "dtype": "float32",
+          "shape": [
+            768
+          ]
+        },
+        {
+          "name": "gap",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "last4",
+          "dtype": "float32",
+          "shape": [
+            1536
+          ]
+        },
+        {
+          "name": "mean",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "pooler",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        }
+      ]
+    },
+    {
+      "path": "embeddings/edge-rgba.safetensors",
+      "sha256": "3d2c58d23234ee0ad74e9867a7ce39b7b39d681612e1f3afabfbe85607b40a93",
+      "kind": "embeddings",
+      "tensors": [
+        {
+          "name": "cls",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "cls+mean",
+          "dtype": "float32",
+          "shape": [
+            768
+          ]
+        },
+        {
+          "name": "gap",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "last4",
+          "dtype": "float32",
+          "shape": [
+            1536
+          ]
+        },
+        {
+          "name": "mean",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "pooler",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        }
+      ]
+    },
+    {
+      "path": "embeddings/edge-tiny.safetensors",
+      "sha256": "0cdf1a7843f1d2d2447683d9a968440c4785d7faba961ebf8e0cd0b1ca70b388",
+      "kind": "embeddings",
+      "tensors": [
+        {
+          "name": "cls",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "cls+mean",
+          "dtype": "float32",
+          "shape": [
+            768
+          ]
+        },
+        {
+          "name": "gap",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "last4",
+          "dtype": "float32",
+          "shape": [
+            1536
+          ]
+        },
+        {
+          "name": "mean",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        },
+        {
+          "name": "pooler",
+          "dtype": "float32",
+          "shape": [
+            384
+          ]
+        }
+      ]
+    },
+    {
+      "path": "raw/edge-extreme.png",
+      "sha256": "b8058deb4fdc7407dc30cb1aa298b6df975d2ef2809b01944f6fd453e84c9dc1",
+      "kind": "raw"
+    },
+    {
+      "path": "raw/edge-gray.png",
+      "sha256": "d0fe9034eb5611a425ef8a6c66264b55a9464b1278afc58a9a35e10161bad674",
+      "kind": "raw"
+    },
+    {
+      "path": "raw/edge-large.jpg",
+      "sha256": "c9a4ca103a77db0e72c2488fa5b105898f6c6aae8fd8c5e4c1c5e6741dc876bf",
+      "kind": "raw"
+    },
+    {
+      "path": "raw/edge-palette.png",
+      "sha256": "13ae908cc51b056ce228b4d208da3a2b1b3630d68d1eb299f2ad213878b4520d",
+      "kind": "raw"
+    },
+    {
+      "path": "raw/edge-rgba.png",
+      "sha256": "eaa8f2ebe892944afa00d93ba9f1643d4c8766eee7d3ed04c973326479cb6cda",
+      "kind": "raw"
+    },
+    {
+      "path": "raw/edge-tiny.png",
+      "sha256": "55c9e5155d7d98a486b5848ce7281a6d227864955edca0cd102ed5acf67c09a5",
+      "kind": "raw"
+    },
+    {
+      "path": "tensors/edge-extreme.safetensors",
+      "sha256": "68f19f570252b1474940e5d539f4b51c84965814f11cc74a905f385cbf998181",
+      "kind": "tensors",
+      "tensors": [
+        {
+          "name": "pixel_values",
+          "dtype": "float32",
+          "shape": [
+            1,
+            3,
+            224,
+            224
+          ]
+        }
+      ]
+    },
+    {
+      "path": "tensors/edge-gray.safetensors",
+      "sha256": "bdac5323e2b2928d9164031afe0b00c1808624051afab1bd1c8622cd74000f1e",
+      "kind": "tensors",
+      "tensors": [
+        {
+          "name": "pixel_values",
+          "dtype": "float32",
+          "shape": [
+            1,
+            3,
+            224,
+            224
+          ]
+        }
+      ]
+    },
+    {
+      "path": "tensors/edge-large.safetensors",
+      "sha256": "9b38912cab3cea6fc4029ee408eade38746879afbe4acbe44120d08c5a3733a3",
+      "kind": "tensors",
+      "tensors": [
+        {
+          "name": "pixel_values",
+          "dtype": "float32",
+          "shape": [
+            1,
+            3,
+            224,
+            224
+          ]
+        }
+      ]
+    },
+    {
+      "path": "tensors/edge-palette.safetensors",
+      "sha256": "f329a90e1d17df715aaf08e8f125281237880e6d1da4f326bbe990627a9eb9c0",
+      "kind": "tensors",
+      "tensors": [
+        {
+          "name": "pixel_values",
+          "dtype": "float32",
+          "shape": [
+            1,
+            3,
+            224,
+            224
+          ]
+        }
+      ]
+    },
+    {
+      "path": "tensors/edge-rgba.safetensors",
+      "sha256": "5aab72b7b8159a331858948c635c500178b27e596aff3fa27341a71e723cc5ed",
+      "kind": "tensors",
+      "tensors": [
+        {
+          "name": "pixel_values",
+          "dtype": "float32",
+          "shape": [
+            1,
+            3,
+            224,
+            224
+          ]
+        }
+      ]
+    },
+    {
+      "path": "tensors/edge-tiny.safetensors",
+      "sha256": "525cec34c4c1ed107078d194806511553f6ad77b884c2ffb5002ff1f4f23410b",
+      "kind": "tensors",
+      "tensors": [
+        {
+          "name": "pixel_values",
+          "dtype": "float32",
+          "shape": [
+            1,
+            3,
+            224,
+            224
+          ]
+        }
+      ]
+    }
+  ],
+  "poolings": {
+    "pooler": {
+      "fingerprint": "d848696b6344ec278a7d1309e7cdbcc84c6b0cb6e7791de2596f323c733c5c67",
+      "dim": 384
+    },
+    "cls": {
+      "fingerprint": "1d2e9cb1f8daeab241e7111c63f3d4d645e3b2720fc754c7cdfb59bd9906849c",
+      "dim": 384
+    },
+    "mean": {
+      "fingerprint": "ded0df13b7a98d12bd395ac7911f9967d354146658741e339d4b5b86d4d39ccf",
+      "dim": 384
+    },
+    "gap": {
+      "fingerprint": "86c19a3b9a7211cda2d9fa72ad0f2ac38698a2d1181527b47b8e3470ea593745",
+      "dim": 384
+    },
+    "cls+mean": {
+      "fingerprint": "12326e2e6b9b6012f0dcb43ccaa47dd32fe1c3c3317554df96e0df230044e55c",
+      "dim": 768
+    },
+    "last4": {
+      "fingerprint": "686c1af9d6370df032259ef423f3bde71224b7440ebffc4ac82c3d0ec5194a40",
+      "dim": 1536
+    }
+  },
+  "provenance": [
+    {
+      "item_id": "edge-extreme.png",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "author": "SCM synthetic generator",
+      "url": null,
+      "transformation": "synthetic gradient; raw 40x900 RGB PNG. PR1 resizes the short edge to 256 before the 224 crop, so a raw side below 224 is upscaled and does not take the crop-padding branch.",
+      "width": 40,
+      "height": 900,
+      "mode": "RGB",
+      "encoding": "PNG",
+      "pattern": "gradient",
+      "seed": 4
+    },
+    {
+      "item_id": "edge-gray.png",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "author": "SCM synthetic generator",
+      "url": null,
+      "transformation": "synthetic checker; raw 180x120 L PNG. PR1 resizes the short edge to 256 before the 224 crop, so a raw side below 224 is upscaled and does not take the crop-padding branch.",
+      "width": 180,
+      "height": 120,
+      "mode": "L",
+      "encoding": "PNG",
+      "pattern": "checker",
+      "seed": 1
+    },
+    {
+      "item_id": "edge-large.jpg",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "author": "SCM synthetic generator",
+      "url": null,
+      "transformation": "synthetic noise; raw 480x360 RGB JPEG. PR1 resizes the short edge to 256 before the 224 crop, so a raw side below 224 is upscaled and does not take the crop-padding branch.",
+      "width": 480,
+      "height": 360,
+      "mode": "RGB",
+      "encoding": "JPEG",
+      "pattern": "noise",
+      "seed": 5
+    },
+    {
+      "item_id": "edge-palette.png",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "author": "SCM synthetic generator",
+      "url": null,
+      "transformation": "synthetic checker; raw 100x300 P PNG. PR1 resizes the short edge to 256 before the 224 crop, so a raw side below 224 is upscaled and does not take the crop-padding branch.",
+      "width": 100,
+      "height": 300,
+      "mode": "P",
+      "encoding": "PNG",
+      "pattern": "checker",
+      "seed": 3
+    },
+    {
+      "item_id": "edge-rgba.png",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "author": "SCM synthetic generator",
+      "url": null,
+      "transformation": "synthetic shapes; raw 64x96 RGBA PNG. PR1 resizes the short edge to 256 before the 224 crop, so a raw side below 224 is upscaled and does not take the crop-padding branch.",
+      "width": 64,
+      "height": 96,
+      "mode": "RGBA",
+      "encoding": "PNG",
+      "pattern": "shapes",
+      "seed": 2
+    },
+    {
+      "item_id": "edge-tiny.png",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "author": "SCM synthetic generator",
+      "url": null,
+      "transformation": "synthetic gradient; raw 32x48 RGB PNG. PR1 resizes the short edge to 256 before the 224 crop, so a raw side below 224 is upscaled and does not take the crop-padding branch.",
+      "width": 32,
+      "height": 48,
+      "mode": "RGB",
+      "encoding": "PNG",
+      "pattern": "gradient",
+      "seed": 0
+    }
+  ],
+  "parity": {
+    "max_abs_limit": 0.0001,
+    "max_abs_limit_source": "Encoder parity threshold (fp32 max-abs-diff \u2264 1e-4)",
+    "tensor_cosine_min": 0.9999,
+    "end_to_end_cosine_min": 0.999,
+    "end_to_end_cosine_hard_fail": 0.995,
+    "onnx_vs_pytorch": {
+      "pooler": {
+        "min_cosine": 0.9999999999899827,
+        "max_abs": 4.252046346664429e-05
+      },
+      "cls": {
+        "min_cosine": 0.9999999999899827,
+        "max_abs": 4.252046346664429e-05
+      },
+      "mean": {
+        "min_cosine": 0.9999999999913749,
+        "max_abs": 2.498924732208252e-05
+      },
+      "gap": {
+        "min_cosine": 0.9999999999913582,
+        "max_abs": 2.5019049644470215e-05
+      },
+      "cls+mean": {
+        "min_cosine": 0.9999999999905416,
+        "max_abs": 4.252046346664429e-05
+      },
+      "last4": {
+        "min_cosine": 0.9999999999947993,
+        "max_abs": 4.845857620239258e-05
+      }
+    },
+    "end_to_end": {
+      "min_cosine": 0.9999999999899827,
+      "max_abs": 4.845857620239258e-05
+    }
+  },
+  "remote_pins": {
+    "dataset_repo": "nathanb1/scm-golden-sets",
+    "dataset_repo_type": "dataset",
+    "dataset_private": true,
+    "dataset_path": "dinov2-small/ed25f3a31f01",
+    "dataset_revision": "d0dd24577a5580fc4193d221fceda91c14218845",
+    "onnx_repo": "nathanb1/scm-onnx",
+    "onnx_repo_type": "model",
+    "onnx_private": true,
+    "onnx_path": "dinov2-small.onnx",
+    "onnx_revision": "6f461f3b10a7d5b2706e1f1b37927329a66d35ea",
+    "onnx_sha256": "240d9a8a3f21b91970ad7daffeb6883295cbcc8f5839eb82f37b89f408cfc937"
+  },
+  "local_measurements": {
+    "onnx_sha256": "240d9a8a3f21b91970ad7daffeb6883295cbcc8f5839eb82f37b89f408cfc937",
+    "note": "files[].sha256 pins each raw image and safetensors file. The Hugging Face dataset revision pins the uploaded tree. Host, thread count, and latency are not in this file."
+  },
+  "onnx": {
+    "opset": 17,
+    "opset_reason": "Opset 17 is the first ONNX opset with a stable LayerNormalization operator, which DINOv2 uses in every block and as the final norm. The batch axis is dynamic. Spatial size is fixed at 224.",
+    "input_name": "pixel_values",
+    "input_dtype": "float32",
+    "input_shape": [
+      "batch",
+      3,
+      224,
+      224
+    ],
+    "outputs": [
+      {
+        "name": "last_hidden_state",
+        "dtype": "float32",
+        "shape": [
+          "batch",
+          257,
+          384
+        ],
+        "layers": "final layernorm of the last block"
+      },
+      {
+        "name": "pooler_output",
+        "dtype": "float32",
+        "shape": [
+          "batch",
+          384
+        ],
+        "layers": "DINOv2 pooler (layernormed CLS)"
+      },
+      {
+        "name": "hidden_states_normed_last4",
+        "dtype": "float32",
+        "shape": [
+          "batch",
+          4,
+          257,
+          384
+        ],
+        "layers": "[-4, -3, -2, -1] oldest to newest, each final-layernormed"
+      }
+    ]
+  },
+  "generator": {
+    "torch": "2.14.1+cpu",
+    "transformers": "5.20.1",
+    "pillow": "13.0.0",
+    "numpy": "2.5.4",
+    "onnx": "1.23.2",
+    "onnxruntime": "1.31.0"
+  }
+}

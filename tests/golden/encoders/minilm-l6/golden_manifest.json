@@ -1,0 +1,1 @@
+{"encoder":"minilm-l6","model_id":"sentence-transformers/all-MiniLM-L6-v2","revision":"1110a243fdf4706b3f48f1d95db1a4f5529b4d41","tokenizer_revision":"1110a243fdf4706b3f48f1d95db1a4f5529b4d41","shape":[10,384],"pad_token_id":0,"versions":{"torch":"2.15.0+cpu","transformers":"5.25.1","tokenizers":"0.23.3"}}

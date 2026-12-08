@@ -1,0 +1,26 @@
+# Suite manifest validated by contracts/schemas/benchmark_suite.json.
+schema_version: 1
+suite: mteb
+description: MTEB protocol variants for the text tasks that have MTEB numbers. Reported separately from
+  full probes.
+members:
+- id: text/banking77_mteb
+  tier: full
+- id: text/emotion_mteb
+  tier: full
+- id: text/imdb_mteb
+  tier: full
+- id: regression/stsb_mteb
+  tier: full
+- id: reranking/askubuntu_mteb
+  tier: full
+- id: reranking/stackoverflowdup_mteb
+  tier: full
+- id: reranking/scidocs_rr_mteb
+  tier: full
+- id: reranking/scifact_mteb
+  tier: full
+- id: reranking/nfcorpus_mteb
+  tier: full
+- id: reranking/fiqa_mteb
+  tier: full

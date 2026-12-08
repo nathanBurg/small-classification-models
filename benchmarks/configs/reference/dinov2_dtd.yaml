@@ -1,0 +1,44 @@
+# DINOv2 Table 8 reference. Splits match image/dtd. Probe: scm.bench.dinov2_probe.
+schema_version: 1
+id: reference/dinov2_dtd
+protocol: full
+dataset:
+  hf_id: tanganke/dtd
+  revision: d2afa97d9f335b1a6b3b09c637aef667f98f966e
+  gated: false
+  split: {kind: official}
+  split_map: {train: train, test: test}
+  license: 'DTD page blocked our fetch; historically research use only — UNVERIFIED wording. HF card: none.'
+  license_class: research_only
+  benchmark_only: true
+  config_name: default
+  columns: {input: image, label: label}
+  notes: Paper eval split is DTD split 1 test. HF train is train+val of split 1. Table 15 names the retrieval split DTD/train1. Same hf_id, revision, and split_map as image/dtd.
+task: {type: classification, primary_metric: accuracy}
+encoders: [dinov2-small]
+sweep:
+  families: [logreg]
+  budget: {max_trials: 45}
+  seed: 0
+# The Table 8 reproduction runs on the box CPU.
+hardware: {embed: box-8vcpu-x86_64, latency: box-8vcpu-x86_64, threads: [1, 8]}
+baselines:
+- name: DINOv2 ViT-S/14 linear probe
+  metric: accuracy
+  value: 0.806
+  verified: true
+  source: arXiv 2304.07193 (DINOv2, TMLR 01/2024) Table 8 (DTD)
+  notes: Table 8 DTD ViT-S/14 is 80.6. Class-token recipe is scm.bench.dinov2_probe, not Appendix B.3 CLS+mean.
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [logreg]
+  tolerances: default
+report:
+  compare: [accuracy, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  full:
+    sampling: stratified
+    seed: 0
+    note: 3746 train (resolved train+val split 1) / 1877 test
+    max_items: 5640

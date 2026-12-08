@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nathanBurg/small-classification-models/contracts/cli/error.json",
+  "title": "CliError",
+  "description": "Structured CLI error output",
+  "type": "object",
+  "required": [
+    "code",
+    "message"
+  ],
+  "properties": {
+    "code": {
+      "type": "string",
+      "description": "Machine-readable error code. The enum is the frozen CLI set.",
+      "enum": [
+        "INTERNAL",
+        "USAGE",
+        "UNKNOWN_COMMAND",
+        "NOT_FOUND",
+        "INVALID_INPUT",
+        "NOT_IMPLEMENTED",
+        "TRAIN_FAILED"
+      ]
+    },
+    "message": {
+      "type": "string",
+      "description": "Human-readable error message"
+    },
+    "hint": {
+      "type": "string",
+      "description": "Suggested action to resolve the error"
+    },
+    "details": {
+      "type": "object",
+      "description": "Open extension map. Keys are not fixed."
+    }
+  },
+  "examples": [
+    {
+      "code": "INVALID_INPUT",
+      "message": "tabular train does not use --stub-encoder",
+      "hint": "Drop --stub-encoder"
+    },
+    {
+      "code": "NOT_FOUND",
+      "message": "Dataset not found: ./missing",
+      "hint": "Check that the path exists and is readable"
+    }
+  ],
+  "additionalProperties": false
+}

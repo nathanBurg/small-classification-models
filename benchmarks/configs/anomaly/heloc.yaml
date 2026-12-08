@@ -1,0 +1,61 @@
+# HELOC credit risk as anomaly detection. RiskPerformance 1 is the anomaly.
+# Smoke and full caps keep a CPU run small. The pin is the public Grinsztajn mirror.
+schema_version: 1
+id: anomaly/heloc
+protocol: full
+dataset:
+  hf_id: inria-soda/tabular-benchmark
+  revision: 8d0ff9103525b7e3579b180230fddb3186258301
+  gated: false
+  split:
+    kind: official
+  split_map:
+    train: train
+  license: Derived from OpenML HELOC. The HF card declares no license, so this row is benchmark-only.
+  license_class: unknown
+  benchmark_only: true
+  config_name: clf_num_heloc
+  columns:
+    input: '*'
+    label: RiskPerformance
+  notes: '10,000 train rows, label 0 or 1, balanced. A positive label is the anomaly. Pointwise ridge and knn.
+    Primary auroc. Secondaries auprc and f1.'
+task:
+  type: anomaly_detection
+  primary_metric: auroc
+  secondary_metrics: [auprc, f1]
+encoders: [tabular-passthrough]
+sweep:
+  families: [ridge, knn]
+  budget:
+    max_trials: 4
+  seed: 0
+hardware:
+  embed: box-8vcpu-x86_64
+  latency: box-8vcpu-x86_64
+  threads: [1]
+baselines:
+- name: HELOC published AUROC
+  metric: auroc
+  value: null
+  verified: false
+  source: null
+  notes: UNVERIFIED — no frozen-probe AUROC is cited for this cap
+parity:
+  reference_backend: sklearn
+  candidate_backend: rust
+  families: [ridge, knn]
+  tolerances: default
+report:
+  compare: [auroc, auprc, f1, encoder_ms_p50, head_ms_p50, end_to_end_ms_p50, artifact_bytes, head_bytes]
+tiers:
+  smoke:
+    sampling: stratified
+    seed: 0
+    max_items: 48
+    note: stratified 48 rows, both classes, CPU
+  full:
+    sampling: stratified
+    seed: 0
+    max_items: 512
+    note: stratified 512 of 10,000. Not the whole split.
