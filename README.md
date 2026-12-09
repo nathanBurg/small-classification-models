@@ -1,5 +1,7 @@
 # Small Classification Models (SCM)
 
+[![GitHits index status](https://index.githits.dev/badge/repositories/github.com/nathanBurg/small-classification-models/index-status.svg)](https://index.githits.dev/repositories/github.com/nathanBurg/small-classification-models/)
+
 SCM uses the Rust `scm` CLI to train and run small classical models. The local tabular workflow trains on CSV or Parquet, ranks candidate heads, and saves a portable model for evaluation and prediction.
 
 **Status:** Under development (v0.1.1, alpha).
