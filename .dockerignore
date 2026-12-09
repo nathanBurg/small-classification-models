@@ -33,3 +33,7 @@ crates/scm-models/tests/oracle/*
 !crates/scm-models/tests/oracle/tabular_numbers.json
 !crates/scm-models/tests/oracle/xgb_cuts.json
 !crates/scm-models/tests/oracle/xgb_cuts_inputs.bin
+
+# License texts and notices copied into the runtime image.
+!LICENSE
+!licenses/

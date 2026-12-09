@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use SCM, please cite it as below."
+title: "Small Classification Models (SCM)"
+abstract: "Open-source multimodal AutoML framework: frozen foundation-model encoders produce embeddings, and an automated sweeper trains, evaluates and deploys small classical models."
+type: software
+authors:
+  - family-names: Burg
+    given-names: Nathan
+version: 0.1.1
+license: Apache-2.0
+repository-code: "https://github.com/nathanBurg/small-classification-models"
