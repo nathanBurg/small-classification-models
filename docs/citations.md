@@ -102,7 +102,7 @@ A legacy DINOv2-small export, pinned by the dinov2-small golden-set manifest, is
   dataset (Alpaydin & Kaynak, 1998, CC BY 4.0).
 - **Benchmark datasets.** Each benchmark config under [`benchmarks/configs/`](../benchmarks/configs)
   records the dataset license (`dataset.license`, `license_class`) and the paper that reports
-  the reference number. The policy is in [benchmarks/README.md](../benchmarks/README.md#license-policy).
+  the reference number. The policy is in [benchmarks/README.md](../benchmarks/README.md).
   The Oxford-IIIT Pets attribution (CC BY-SA 4.0) is in
   [docs/results/g6_baseline.md](results/g6_baseline.md).
 
