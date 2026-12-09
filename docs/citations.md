@@ -115,6 +115,5 @@ A legacy DINOv2-small export, pinned by the dinov2-small golden-set manifest, is
 
 ## Prior work by the author
 
-SCM builds on earlier projects by Nathan Burg:
-[image-classifier-ui](https://github.com/nathanBurg/image-classifier-ui) and
+SCM builds on earlier work by Nathan Burg, including
 [clean-img-classification-dataset](https://github.com/nathanBurg/clean-img-classification-dataset).
