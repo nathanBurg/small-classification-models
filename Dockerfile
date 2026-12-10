@@ -32,6 +32,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /out/scm /usr/local/bin/scm
+# License texts and third-party notices for the binary and its statically linked ONNX Runtime.
+COPY LICENSE /usr/share/licenses/scm/LICENSE
+COPY licenses/ /usr/share/licenses/scm/licenses/
 # Supply the model as a read-only mount at /model.
 USER 10001:10001
 EXPOSE 8000

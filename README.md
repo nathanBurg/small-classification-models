@@ -137,4 +137,15 @@ Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and th
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+The SCM source code is licensed under Apache-2.0. See [LICENSE](LICENSE).
+
+Encoder weights are downloaded separately and keep their upstream licenses. The opt-in
+`dinov3-vits16` weights are under the [DINOv3 License](licenses/DINOv3-LICENSE.md).
+
+**Built with DINOv3**
+
+## Citations and attribution
+
+Upstream models, datasets and third-party components, with their licenses and citations,
+are listed in [docs/citations.md](docs/citations.md). Third-party license texts and notices
+are in [licenses/](licenses/THIRD_PARTY_NOTICES.md). To cite SCM, see [CITATION.cff](CITATION.cff).

@@ -48,7 +48,21 @@ run `cargo build -p scm-cli --no-default-features`.
 Build the release CLI with `cargo build --release --locked -p scm-cli`.
 For a local release source, package the binary as the top-level `scm` member
 of `scm-<version>-<target>.tar.gz`. For Windows, use a `.zip` archive with
-`scm.exe`. Put the archive in `dist/release/` with a `SHA256SUMS` file in
+`scm.exe`. Include the license files alongside the binary: `LICENSE`,
+`licenses/THIRD_PARTY_NOTICES.md`, `licenses/DINOv3-LICENSE.md`,
+`licenses/onnxruntime/LICENSE`, `licenses/onnxruntime/ThirdPartyNotices.txt`,
+and `licenses/parquet-NOTICE.txt`. Add only regular files, not directory
+entries, because the installer rejects archives that contain directories or
+other non-file members. For example:
+
+```sh
+tar --owner=0 --group=0 --numeric-owner -czf dist/release/scm-<version>-<target>.tar.gz \
+  scm LICENSE licenses/THIRD_PARTY_NOTICES.md licenses/DINOv3-LICENSE.md \
+  licenses/onnxruntime/LICENSE licenses/onnxruntime/ThirdPartyNotices.txt \
+  licenses/parquet-NOTICE.txt
+```
+
+Put the archive in `dist/release/` with a `SHA256SUMS` file in
 `sha256sum` format (64 hex digits, two spaces, then the filename).
 The installer reads `workspace.package.version` from `Cargo.toml` unless
 `SCM_VERSION` is set.
