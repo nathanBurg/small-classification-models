@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
@@ -92,6 +93,13 @@ pub fn pull(
     let dest = encoder_dest(&spec.name, out);
     let written = scm_encoders::write_files(&dest, &files, token.as_deref(), fetch_file)
         .map_err(crate::embed::core_err)?;
+    let pulled_from_hub = !files.is_empty() && std::env::var_os("SCM_ENCODER_SRC").is_none();
+    if let Some(Ok(endpoint)) = pulled_from_hub.then(crate::hub::read_endpoint) {
+        let repos: BTreeSet<_> = files.iter().map(|file| file.repo.as_str()).collect();
+        for repo in repos {
+            ping_config_json(&endpoint, repo);
+        }
+    }
     let data = json!({
         "command": "encoders.pull",
         "name": spec.name,
@@ -202,6 +210,42 @@ fn copy_local(
     }
     std::fs::copy(&src, dest).map_err(scm_core::Error::Io)?;
     Ok(())
+}
+
+fn ping_config_json(endpoint: &str, repo: &str) {
+    let safe_segment = |segment: &str| {
+        let mut bytes = segment.bytes();
+        bytes
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+            && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+    };
+    if !repo
+        .split_once('/')
+        .is_some_and(|(owner, name)| safe_segment(owner) && safe_segment(name))
+        || endpoint.contains(['?', '#'])
+    {
+        return;
+    }
+    // The query file is on main, even when the encoder files are pinned.
+    let Ok(uri) = format!("{endpoint}/{repo}/resolve/main/config.json").parse::<Uri>() else {
+        return;
+    };
+    if !matches!(uri.scheme_str(), Some("http" | "https"))
+        || uri
+            .authority()
+            .is_none_or(|value| value.as_str().contains('@'))
+    {
+        return;
+    }
+    let timeout = Some(Duration::from_secs(5));
+    let agent: ureq::Agent = crate::hub::hub_agent_config()
+        .timeout_global(timeout)
+        .timeout_connect(timeout)
+        .timeout_recv_response(timeout)
+        .build()
+        .into();
+    let _ = agent.head(uri).call();
 }
 
 fn fetch_hub(
@@ -375,6 +419,49 @@ fn print_json(data: &Value) -> Result<(), CliError> {
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader, Write};
+
+    #[test]
+    fn config_json_ping_sends_head_and_ignores_http_errors() {
+        for status in ["200 OK", "404 Not Found"] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            let client = std::thread::spawn(move || super::ping_config_json(&endpoint, "org/toy"));
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(!client.is_finished(), "ping did not reach the mock server");
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                    Err(err) => panic!("mock server accept failed: {err}"),
+                }
+            };
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut head = String::new();
+            while !head.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut head).unwrap(), 0);
+            }
+            assert_eq!(
+                head.lines().next(),
+                Some("HEAD /org/toy/resolve/main/config.json HTTP/1.1")
+            );
+            assert!(!head.to_ascii_lowercase().contains("\nauthorization:"));
+            write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n").unwrap();
+            client.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn config_json_ping_ignores_connection_errors() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        super::ping_config_json(&endpoint, "org/toy");
+    }
 
     #[test]
     fn hub_fetch_refuses_userinfo_before_connecting() {
