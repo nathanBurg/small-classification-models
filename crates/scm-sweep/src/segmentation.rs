@@ -357,6 +357,53 @@ pub fn subsample_train(table: &PatchTable, train_rows: &[usize], seed: u64, fold
     selected
 }
 
+/// Largest SVC training row count whose kernel cache fits the 200 MiB cap in `scm_models`.
+pub const SVC_KERNEL_MAX_ROWS: usize = 7_240;
+
+/// A pruned `svc` entry for the sweep log when SVC is left out of the candidates.
+fn svc_excluded_trial(rows: usize, index: usize) -> scm_core::TrialResult {
+    use scm_core::{ModelFamily, TrainerBackend, TrialConfig, TrialResult, TrialStatus};
+    let mut trial = TrialResult {
+        schema_version: 1,
+        trial_id: format!("t-{index:04}"),
+        status: TrialStatus::Pruned,
+        config: TrialConfig {
+            features: scm_core::FeatureConfig {
+                encoders: Vec::new(),
+                fusion: Default::default(),
+                ops: Vec::new(),
+            },
+            family: ModelFamily::Svc,
+            backend: TrainerBackend::Rust,
+            params: std::collections::HashMap::from([("C".to_owned(), serde_json::json!(10)), ("probability".to_owned(), serde_json::json!(true))]),
+        },
+        config_hash: String::new(), // filled below
+        seed: 0,
+        cv: None,
+        limits: None,
+        encoder_fingerprints: None,
+        cv_metrics: None,
+        cv_metrics_std: None,
+        cv_metrics_n_folds: None,
+        holdout_metrics: None,
+        head_bytes: None,
+        artifact_bytes: None,
+        head_ms_p50: None,
+        head_ms_p95: None,
+        encoder_ms_p50: None,
+        encoder_ms_p95: None,
+        hardware_profile: None,
+        peak_rss_mb: None,
+        fit_seconds: None,
+        runtime: "rust".into(),
+        error: Some(format!(
+            "svc excluded: the refit uses {rows} patch rows, above the {SVC_KERNEL_MAX_ROWS} rows that fit the 200 MiB SVC kernel cache"
+        )),
+    };
+    trial.config_hash = scm_core::config_hash(&serde_json::to_value(&trial.config).expect("trial config serializes")).unwrap_or_default();
+    trial
+}
+
 /// Fit an image-grouped patch sweep with the classification app_baseline grid.
 pub fn fit(args: &crate::SweepArgs<'_>, table: &PatchTable) -> std::result::Result<(crate::SweepResult, Option<scm_models::Pipeline>), scm_core::CliError> {
     use crate::{Family, FitOutcome, SweepConfig, Sweeper, tabular::lift};
@@ -405,8 +452,13 @@ pub fn fit(args: &crate::SweepArgs<'_>, table: &PatchTable) -> std::result::Resu
     let folds = grouped_folds(table, n_splits, args.seed).map_err(lift)?;
     let refit_rows = subsample_train(table, &(0..table.y.len()).collect::<Vec<_>>(), args.seed, n_splits);
     let n_train = u32::try_from(refit_rows.len()).map_err(|_| invalid("too many training patches".into()))?;
+    // SVC keeps a rows x rows f32 kernel cache capped at 200 MiB (about 7,240 rows). CV folds
+    // train on fewer rows than the refit, so SVC can win CV and then fail the refit. Leave SVC
+    // out of the candidates whenever the refit rows would not fit, and log why.
+    let svc_excluded = refit_rows.len() > SVC_KERNEL_MAX_ROWS;
     let families = ["logreg", "ridge", "knn", "prototype", "rf", "mlp", "svc", "lightgbm", "xgboost"]
         .into_iter()
+        .filter(|name| !(svc_excluded && *name == "svc"))
         .map(|name| match name {
             "svc" => Family::AppBaselineSvc,
             _ => Family::default_grid(name).expect("classification grid"),
@@ -449,6 +501,9 @@ pub fn fit(args: &crate::SweepArgs<'_>, table: &PatchTable) -> std::result::Resu
         FitOutcome::Complete(mut result) => {
             if let Some(summary) = &mut result.summary {
                 summary.dataset.n_train = n_train;
+            }
+            if svc_excluded {
+                result.trials.push(svc_excluded_trial(n_train as usize, result.trials.len()));
             }
             let features = result.features.take();
             Ok((*result, features))
