@@ -39,6 +39,13 @@ scm predict --model ./run/model --cache ~/.cache/scm/embeddings --out ./masks
   pass `--keys FILE` with their `content_sha256` values. See the
   [CLI guide](cli.md#segmentation-masks) for the exact `--out` rules.
 
+## Known limitation
+
+The SVC head's kernel cache is capped at 200 MiB (about 7,240 patch rows). With the
+16 x 16 grid reduced to 64 training rows per image, a training set above roughly 113 images
+can make the final SVC refit fail with `TRAIN_FAILED` even when SVC wins cross-validation.
+Until this is fixed, keep segmentation training sets at about 110 images or fewer.
+
 ## Example: Oxford-IIIT Pet foreground / background
 
 Previews of held-out images (left to right: image, ground-truth trimap, `scm predict` mask):
