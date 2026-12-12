@@ -51,6 +51,11 @@ See the [command reference](skills/scm/reference.md) and [CLI guide](docs/cli.md
 
 `scm dataset import --task segmentation`, `scm embed`, `scm sweep` and `scm predict` train and run a small mask predictor on frozen DINOv2 patch features. A 111-image Oxford-IIIT Pet sample reaches 0.959 mIoU on 74 held-out images in about two minutes on a CPU. See [docs/segmentation.md](docs/segmentation.md).
 
+![Segmentation preview: pug, ground truth and scm predict mask](docs/assets/segmentation/pets_preview_2.png)
+![Segmentation preview: Great Pyrenees, ground truth and scm predict mask](docs/assets/segmentation/pets_preview_3.png)
+
+<sub>Held-out images at the 40th and 65th percentile of per-image pet IoU (image, ground truth, prediction). Photos and trimaps from The Oxford-IIIT Pet Dataset (Parkhi et al., CVPR 2012), CC BY-SA 4.0; see [citations](docs/citations.md).</sub>
+
 ## Architecture
 
 ```mermaid
