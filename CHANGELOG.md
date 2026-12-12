@@ -1,8 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-12
 ### Added
 - Segmentation preview: `scm dataset import --task segmentation`, patch-grid `scm embed`, `scm sweep` with image-grouped folds and mIoU ranking, and `scm predict --out` mask PNGs. See docs/segmentation.md.
+- Segmentation example on an Oxford-IIIT Pet foreground/background sample (111 training images, 74 held-out images, frozen `dinov2-small`, CPU only): 0.959 held-out mIoU, with preview images in docs/segmentation.md and the README.
+
+### Fixed
+- Segmentation sweeps no longer fail with `TRAIN_FAILED` at the final refit when SVC wins cross-validation on a training set whose refit rows exceed the 200 MiB SVC kernel cache (about 7,240 patch rows, roughly 113 images at 64 rows per image). SVC is left out of the candidates in that case, and the sweep log records why.
+
+### Documentation
+- docs/segmentation.md uses `--out masks`, which the `--out` path rule accepts.
+- Third-party notices, citations, and dataset attribution (`licenses/`, `docs/citations.md`), including the Oxford-IIIT Pet Dataset credit (CC BY-SA 4.0, Parkhi et al., CVPR 2012).
+- `docs/install.md` lists the license files that release archives must include.
+- README: first-person motivation line, GitHits index badge, segmentation preview section with two preview images, and license and citation notes.
 
 ## 0.1.1 - 2026-12-08
 ### Fixed
