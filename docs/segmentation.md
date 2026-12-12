@@ -21,7 +21,7 @@ scm encoders pull dinov2-small
 scm dataset import ./pets_train --task segmentation --out ./ds
 scm embed ./ds --encoder dinov2-small --model-dir ~/.cache/scm/encoders/dinov2-small
 scm sweep ./ds --out ./run --folds 3
-scm predict --model ./run/model --cache ~/.cache/scm/embeddings --out ./masks
+scm predict --model ./run/model --cache ~/.cache/scm/embeddings --out masks
 ```
 
 (`scm encoders pull` is a one-time download; the other four are the pipeline.)
