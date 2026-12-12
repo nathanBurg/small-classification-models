@@ -186,6 +186,8 @@ pub enum Pooling {
     Pooler,
     Last4,
     Gap,
+    /// Preserve the spatial patch grid. Declared for segmentation contracts.
+    PatchGrid,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -362,6 +364,20 @@ impl EncoderSpec {
         serde_json::Value::Object(map)
     }
 
+    /// Pooling and `extra.segmentation_embed` that segmentation embed hashes into the grid fingerprint.
+    pub fn apply_segmentation_grid(&mut self) {
+        self.pooling = Pooling::PatchGrid;
+        self.extra.get_or_insert_with(Default::default).insert(
+            "segmentation_embed".into(),
+            serde_json::json!({
+                "format": "scm-seg-grid-v1",
+                "resize": "squash",
+                "input_size": 224,
+                "storage": "flat_grid_f32",
+            }),
+        );
+    }
+
     pub fn fingerprint(&self) -> Result<String, crate::fingerprint::FingerprintError> {
         crate::fingerprint::fingerprint(&self.fingerprint_fields())
     }
@@ -377,6 +393,8 @@ pub enum TaskType {
     QualityScoring,
     AnomalyDetection,
     Similarity,
+    /// Predict a class for each pixel.
+    Segmentation,
 }
 
 impl TaskType {
@@ -387,6 +405,7 @@ impl TaskType {
             Self::QualityScoring => "quality_scoring",
             Self::AnomalyDetection => "anomaly_detection",
             Self::Similarity => "similarity",
+            Self::Segmentation => "segmentation",
             Self::Reranking => "reranking",
             Self::RelevanceScoring => "relevance_scoring",
         }
@@ -415,6 +434,30 @@ pub struct TaskSpec {
     pub right_column: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub primary_metric: Option<String>,
+    /// Class indices and mask encoding for semantic segmentation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub segmentation: Option<SegmentationSpec>,
+}
+
+/// Label contract for semantic segmentation datasets and models.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SegmentationSpec {
+    /// Class names keyed by mask index.
+    pub class_map: BTreeMap<u32, String>,
+    /// Mask index excluded from scoring. Defaults to 255 when omitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ignore_index: Option<u32>,
+    /// Encoding of the target masks.
+    pub mask_format: SegmentationMaskFormat,
+}
+
+/// Supported segmentation mask encoding.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SegmentationMaskFormat {
+    /// PNG with per-pixel class indices.
+    PngIndexed,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -577,6 +620,45 @@ pub struct InferenceConfig {
     pub input_modality: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub devices_tested: Option<Vec<String>>,
+    /// Spatial layout and resampling for semantic segmentation inference.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub segmentation: Option<SegmentationInference>,
+}
+
+/// Spatial metadata for semantic segmentation inference.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SegmentationInference {
+    /// Number of patch rows.
+    pub grid_h: u32,
+    /// Number of patch columns.
+    pub grid_w: u32,
+    /// Side length of a patch, in pixels.
+    pub patch_size: u32,
+    /// Number of non-spatial tokens before the patch grid.
+    pub prefix_tokens: u32,
+    /// Side length of the square encoder input, in pixels.
+    pub input_size: u32,
+    /// Resize applied to the input image.
+    pub resize: SegmentationResize,
+    /// Upsampling applied to the output grid.
+    pub upsample: SegmentationUpsample,
+}
+
+/// Input resizing for semantic segmentation.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SegmentationResize {
+    /// Resize directly to the encoder input dimensions.
+    Squash,
+}
+
+/// Output grid upsampling for semantic segmentation.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SegmentationUpsample {
+    /// Bilinear interpolation.
+    Bilinear,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

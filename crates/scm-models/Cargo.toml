@@ -12,6 +12,7 @@ description = "Model inference and training: linear, SVM, kNN, MLP, trees, Light
 scm-core.workspace = true
 scm-embed.workspace = true
 ndarray.workspace = true
+png = { version = "0.18.1", default-features = false }
 thiserror.workspace = true
 safetensors.workspace = true
 serde_json.workspace = true

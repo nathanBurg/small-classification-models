@@ -18,6 +18,9 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::{Column, ColumnValues, ItemsTable};
 
+mod segmentation;
+pub mod segmentation_labels;
+
 #[derive(Default)]
 struct Item {
     id: String,
@@ -32,6 +35,7 @@ struct Item {
     split: Option<String>,
     weight: Option<f64>,
     meta: Option<String>,
+    mask: Option<String>,
 }
 struct Loaded {
     items: Vec<Item>,
@@ -46,6 +50,7 @@ struct Loaded {
     warnings: Vec<String>,
     group_alias: Option<String>,
     sdk_task: bool,
+    segmentation: Option<scm_core::types::SegmentationSpec>,
 }
 
 /// The structured data, warnings, and text produced by a dataset operation.
@@ -98,6 +103,9 @@ pub fn import_with_columns(
 ) -> Result<Report, CliError> {
     let requested = parse_task(task)?;
     let src = Path::new(source);
+    if requested == Some(TaskType::Segmentation) {
+        return segmentation::import(source, src, Path::new(out), created_at, columns);
+    }
     if !src.exists() {
         return Err(missing(source));
     }
@@ -144,6 +152,9 @@ pub fn import_with_columns(
 pub fn import_train_table(path: &Path, dest: &Path, task: &str, created_at: &str) -> Result<Report, CliError> {
     let source = path.to_str().ok_or_else(|| invalid("table path must be UTF-8"))?;
     let requested = parse_task(task)?;
+    if requested == Some(TaskType::Segmentation) {
+        return Err(segmentation::folder_required(path));
+    }
     reject_nested(path, dest)?;
     let loaded = if has_extension(path, "parquet") {
         load_parquet(source, path, requested, None)?
@@ -171,6 +182,9 @@ pub fn inspect(path: &str) -> Result<Report, CliError> {
         return Err(invalid(format!("Dataset is not a directory: {path}")));
     }
     let spec = read_spec(dir)?;
+    if spec.task.task_type == TaskType::Segmentation {
+        segmentation::validate_spec(&spec, dir)?;
+    }
     let exclusions = read_excluded(dir)?;
     let items = read_items(dir, &spec)?;
     let excluded = exclusions.iter().map(String::as_str).collect();
@@ -200,7 +214,7 @@ pub fn inspect(path: &str) -> Result<Report, CliError> {
         Some(Value::Object(map)) if map.is_empty() => "none".to_string(),
         Some(other) => serde_json::to_string(other).unwrap_or_else(|_| "none".to_string()),
     };
-    let data = json!({
+    let mut data = json!({
         "command": "dataset.inspect",
         "dataset_dir": absolute(dir),
         "name": spec.name,
@@ -213,6 +227,11 @@ pub fn inspect(path: &str) -> Result<Report, CliError> {
         "primary_metric": primary,
         "splits": splits,
     });
+    if spec.task.task_type == TaskType::Segmentation {
+        let segmentation = spec.task.segmentation.as_ref().expect("validated segmentation spec");
+        data["ignore_index"] = json!(segmentation.ignore_index.unwrap_or(255));
+        data["n_classes"] = json!(segmentation.class_map.len());
+    }
     let text = format!(
         "modality\t{modality}\nrows\t{}\ntask\t{cli}\ntask_auto\ttrue\ntarget\t{}\nlabels\t{shown}\nsplits\t{split_text}",
         items.len(),
@@ -318,6 +337,7 @@ fn load_folder(source: &str, root: &Path, requested: Option<TaskType>, modality:
         },
         group_alias: None,
         sdk_task: false,
+        segmentation: None,
     })
 }
 
@@ -339,6 +359,7 @@ fn finish_import(source: &str, dest: &Path, loaded: Loaded, created_at: &str, re
         warnings,
         group_alias,
         sdk_task,
+        segmentation,
     } = loaded;
     items.sort_by(|left, right| left.id.as_bytes().cmp(right.id.as_bytes()));
     if let Some(pair) = items.windows(2).find(|pair| pair[0].id == pair[1].id) {
@@ -351,7 +372,11 @@ fn finish_import(source: &str, dest: &Path, loaded: Loaded, created_at: &str, re
     } else {
         modalities
     };
-    let mut task_body = json!({"type": task.replace('-', "_"), "target": "label"});
+    let target = if segmentation.is_some() { "mask" } else { "label" };
+    let mut task_body = json!({"type": task.replace('-', "_"), "target": target});
+    if let Some(segmentation) = segmentation {
+        task_body["segmentation"] = json!(segmentation);
+    }
     if task == "classification" {
         task_body["classes"] = json!(classes);
     }
@@ -384,7 +409,7 @@ fn finish_import(source: &str, dest: &Path, loaded: Loaded, created_at: &str, re
         "n_rows": items.len(),
         "task": task,
         "task_auto": auto,
-        "target": "label",
+        "target": target,
         "primary_metric": primary,
     });
     let text = format!(
@@ -602,8 +627,9 @@ fn parse_task(task: &str) -> Result<Option<TaskType>, CliError> {
         "regression" => Ok(Some(TaskType::Regression)),
         "similarity" => Ok(Some(TaskType::Similarity)),
         "quality-scoring" => Ok(Some(TaskType::QualityScoring)),
+        "segmentation" => Ok(Some(TaskType::Segmentation)),
         other => Err(invalid(format!("unknown task '{other}'"))
-            .with_hint("Pass auto, classification, regression, similarity, or quality-scoring")),
+            .with_hint("Pass auto, classification, regression, similarity, quality-scoring, or segmentation")),
     }
 }
 fn task_bits(kind: &TaskType) -> Result<(&'static str, &'static str), CliError> {
@@ -611,6 +637,7 @@ fn task_bits(kind: &TaskType) -> Result<(&'static str, &'static str), CliError> 
         TaskType::Classification => Ok(("classification", "accuracy")),
         TaskType::Regression => Ok(("regression", "rmse")),
         TaskType::QualityScoring => Ok(("quality-scoring", "rmse")),
+        TaskType::Segmentation => Ok(("segmentation", "miou")),
         _ => Err(invalid("task is not supported by scm dataset")),
     }
 }
@@ -657,6 +684,9 @@ fn items_table(items: &[Item], modalities: &BTreeMap<String, String>, group_alia
                 values: ColumnValues::Text(items.iter().map(|item| item.cells[modality].1.clone()).collect()),
             });
         }
+    }
+    if first.mask.is_some() {
+        columns.push(text("mask", |item| item.mask.as_ref().expect("paired mask")));
     }
     columns.push(label);
     if first.group.is_some() {
@@ -730,11 +760,15 @@ pub fn read_items_table(dir: &Path) -> Result<ItemsTable, CliError> {
 fn read_items_for_spec(path: &Path, spec: &DatasetSpec) -> Result<ItemsTable, CliError> {
     let float_label = matches!(spec.task.task_type,
         TaskType::QualityScoring | TaskType::Regression | TaskType::RelevanceScoring | TaskType::Similarity);
+    let segmentation = spec.task.task_type == TaskType::Segmentation;
     let mut modalities: Vec<_> = spec.modalities.iter().collect();
     modalities.sort_unstable_by_key(|(key, _)| *key);
     let mut strings = vec!["item_id".to_owned(), "content_sha256".to_owned()];
     if !float_label {
         strings.push("label".into());
+    }
+    if segmentation {
+        strings.push("mask".into());
     }
     strings.extend(modalities.iter().map(|(_, column)| (*column).clone()));
     if modalities.len() > 1 {
@@ -816,6 +850,9 @@ fn read_items_for_spec(path: &Path, spec: &DatasetSpec) -> Result<ItemsTable, Cl
         }
         if let Some(labels) = labels {
             let what = format!("{where_} label");
+            if segmentation {
+                require_stored_hash(&labels[index], &what)?;
+            }
             validate_label(&labels[index], &what)?;
             reject_non_nfc(&labels[index], &what)?;
             if let Some(classes) = &spec.task.classes {
@@ -975,6 +1012,9 @@ pub fn python_float_repr(value: f64) -> String {
 }
 
 fn labels_of(spec: &DatasetSpec, items: &[Item]) -> Vec<String> {
+    if spec.task.task_type == TaskType::Segmentation {
+        return spec.task.segmentation.iter().flat_map(|spec| spec.class_map.values().cloned()).collect();
+    }
     spec.task
         .classes
         .clone()
@@ -1289,6 +1329,7 @@ fn load_mapped(
         name: file_stem(path), task: task.into(), primary: primary.into(),
         source_kind: source_kind.into(),
         sdk_task: true,
+        segmentation: None,
         group_alias: options.group.clone().filter(|name| name != "group_id"),
     })
 }
@@ -1660,6 +1701,7 @@ fn load_tabular(
         warnings,
         group_alias: None,
         sdk_task: false,
+        segmentation: None,
     })
 }
 

@@ -6,6 +6,9 @@ use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
+#[path = "predict_segmentation.rs"]
+mod segmentation;
+
 pub struct CacheInput<'a> {
     pub root: Option<&'a str>,
     pub keys: Option<&'a str>,
@@ -29,7 +32,7 @@ pub fn run(
     let hint = "Pass a directory that contains manifest.json";
     // Loading a missing model can restore a dead writer's backup.
     let recovered = if !model_dir.exists() && !model_dir.is_symlink() {
-        Model::load(model_dir).ok()
+        Model::load_for_predict(model_dir).ok()
     } else {
         None
     };
@@ -43,8 +46,11 @@ pub fn run(
     }
     let model = match recovered {
         Some(model) => model,
-        None => Model::load(model_dir).map_err(model_err)?,
+        None => Model::load_for_predict(model_dir).map_err(model_err)?,
     };
+    if model.manifest.task.task_type == TaskType::Segmentation {
+        return segmentation::run(&model, cache, output, json_mode);
+    }
     let raw = cache.root.is_none() && !cache.items.is_empty();
     let (batch, inputs, hashes) = if let Some(root) = cache.root {
         let (batch, inputs, digests) = score_cache(&model, root, cache.keys, cache.items)?;
@@ -381,6 +387,7 @@ pub(crate) fn rows(
                 })
                 .collect())
         }
+        TaskType::Segmentation => Err(invalid("segmentation predictions require mask output")),
         TaskType::Regression if !raw => regression_rows(inputs, hashes, batch),
         TaskType::Regression
         | TaskType::AnomalyDetection

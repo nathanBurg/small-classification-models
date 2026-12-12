@@ -208,7 +208,10 @@ pub(crate) fn rank(
         .primary_metric
         .clone()
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| default_primary(&summary.task.task_type).into());
+        .map_or_else(
+            || default_primary(&summary.task.task_type).map(String::from),
+            Ok,
+        )?;
     let mut eligible = Vec::new();
     let mut rest = Vec::new();
     for trial in trials {
@@ -256,7 +259,15 @@ pub(crate) fn rank(
             item.score += weight * norm;
         }
     }
+    let by_miou = summary.task.task_type == TaskType::Segmentation
+        && matches!(weights, [(axis, weight)] if axis == "miou" && *weight > 0.0);
     eligible.sort_by(|a, b| {
+        if by_miou {
+            // Preserve grid order on ties, as in the sweeper's winning refit.
+            return b.values[0]
+                .partial_cmp(&a.values[0])
+                .unwrap_or(Ordering::Equal);
+        }
         b.score
             .partial_cmp(&a.score)
             .unwrap_or_else(|| b.score.total_cmp(&a.score))
@@ -392,14 +403,15 @@ fn std_of(trial: &TrialResult, primary: &str) -> f64 {
         .unwrap_or(f64::INFINITY)
 }
 
-fn default_primary(task: &TaskType) -> &'static str {
-    match task {
+fn default_primary(task: &TaskType) -> Result<&'static str, CliError> {
+    Ok(match task {
         TaskType::Classification => "macro_f1",
         TaskType::Regression | TaskType::QualityScoring => "rmse",
         TaskType::Reranking | TaskType::RelevanceScoring => "ndcg@10",
         TaskType::AnomalyDetection => "auroc",
         TaskType::Similarity => "spearman",
-    }
+        TaskType::Segmentation => "miou",
+    })
 }
 
 fn read_trials(path: &Path) -> Result<Vec<TrialResult>, CliError> {
@@ -540,7 +552,7 @@ fn redact_keys<T>(pairs: &mut [(String, T)], redact: impl Fn(&str) -> String) {
     }
 }
 
-fn finish(
+pub(crate) fn finish(
     sweep_dir: &str,
     sweep_json: &str,
     weights: &[(String, f64)],

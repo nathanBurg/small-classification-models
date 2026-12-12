@@ -10,6 +10,7 @@ mod classify;
 mod rank;
 pub mod registry;
 mod regress;
+pub mod segment;
 pub use anomaly::anomaly_metrics;
 pub use classify::classification_metrics;
 pub use classify::macro_f1_labels;
@@ -18,6 +19,7 @@ pub use rank::ranking_metrics;
 pub use regress::regression_metrics;
 pub use regress::similarity_metrics;
 use scm_core::Result;
+pub use segment::segmentation_metrics;
 
 pub fn accuracy(y_true: &[i32], y_pred: &[i32]) -> Result<f64> {
     classify::accuracy(y_true, y_pred)

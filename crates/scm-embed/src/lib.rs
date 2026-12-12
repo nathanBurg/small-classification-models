@@ -92,6 +92,9 @@ impl TryFrom<scm_core::Pooling> for PoolKind {
             scm_core::Pooling::ClsMean => Ok(Self::ClsMean),
             scm_core::Pooling::Gap => Ok(Self::Gap),
             scm_core::Pooling::Last4 => Ok(Self::Last4Concat),
+            scm_core::Pooling::PatchGrid => Err(Error::NotImplemented(
+                "patch_grid pooling is not implemented yet".into(),
+            )),
             scm_core::Pooling::Pooler => Err(invalid(
                 "pooler needs learned weights and is not a token reduction",
             )),

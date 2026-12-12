@@ -5,11 +5,13 @@
 //! [`scm_core::Error::NotImplemented`] from `load_encoder`.
 
 pub mod audio;
+pub mod grid;
 pub mod image;
 pub mod mel;
 mod pull;
 mod registry;
 
+pub use grid::{PatchGrid, PatchLayout, patch_layout};
 pub use pull::{RemoteFile, files_for, redact_token, write_files};
 
 #[cfg(scm_ort_backend)]

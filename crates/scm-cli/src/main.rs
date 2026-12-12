@@ -19,6 +19,7 @@ mod retrain;
 mod serve;
 mod sweep_cmd;
 mod sweep_embed;
+mod sweep_segmentation;
 mod train_cmd;
 
 use clap::{Parser, Subcommand};
@@ -226,8 +227,8 @@ enum Commands {
         #[arg(value_name = "INPUT")]
         inputs: Vec<String>,
 
-        /// Also write the predictions to this new path
-        #[arg(long)]
+        /// Also write predictions to this path. For segmentation, supply a mask directory.
+        #[arg(long, visible_alias = "out")]
         output: Option<std::path::PathBuf>,
     },
 
@@ -283,14 +284,14 @@ mod dataset_cmd;
 enum DatasetCommands {
     /// Import a class folder, CSV, JSONL, or Parquet source into a dataset directory
     Import {
-        /// Class folder, CSV, JSONL, or Parquet file
+        /// Class folder, segmentation folder, or CSV, JSONL, or Parquet file
         source: String,
 
         /// Dataset directory (default: ./scm-dataset)
         #[arg(long, default_value = "scm-dataset")]
         out: String,
 
-        /// auto, classification, regression, similarity, or quality-scoring
+        /// auto, classification, regression, similarity, quality-scoring, or segmentation
         #[arg(long, default_value = "auto")]
         task: String,
 

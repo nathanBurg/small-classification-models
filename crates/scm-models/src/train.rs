@@ -339,6 +339,7 @@ pub(crate) fn manifest(
             left_column: None,
             right_column: None,
             primary_metric: Some(primary.into()),
+            segmentation: None,
         },
         encoders: vec![EncoderRef {
             name: "synthetic".into(),
@@ -388,6 +389,7 @@ pub(crate) fn manifest(
             modes: vec!["embedding".into(), "raw".into()],
             input_modality: "tabular".into(),
             devices_tested: Some(vec!["cpu".into()]),
+            segmentation: None,
         },
         sweep: None,
         published: None,

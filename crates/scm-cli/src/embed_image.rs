@@ -12,7 +12,7 @@ pub(super) struct ItemError {
 }
 
 impl ItemError {
-    fn new(item: &Item, message: String) -> Self {
+    pub(super) fn new(item: &Item, message: String) -> Self {
         Self {
             item_id: item.id.clone(),
             message,
@@ -55,22 +55,31 @@ pub(super) fn content_root(spec: &DatasetSpec) -> Result<PathBuf, CliError> {
 }
 
 fn image_bytes(root: &Path, item: &Item) -> Result<Vec<u8>, String> {
-    let relative = &item.cell;
+    content_bytes(root, &item.cell, &item.digest, &item.id, "image")
+}
+
+pub(super) fn content_bytes(
+    root: &Path,
+    relative: &str,
+    digest: &str,
+    id: &str,
+    kind: &str,
+) -> Result<Vec<u8>, String> {
     let repr = || scm_core::redact::python_repr(&serde_json::json!(relative));
     if relative.is_empty() || relative.contains('\\') || relative.starts_with('/') {
         return Err(format!(
-            "image path {} is not a relative POSIX path",
+            "{kind} path {} is not a relative POSIX path",
             repr()
         ));
     }
-    let escapes = || format!("image path {} escapes the content root", repr());
+    let escapes = || format!("{kind} path {} escapes the content root", repr());
     if relative
         .split('/')
         .any(|part| matches!(part, "" | "." | ".."))
     {
         return Err(escapes());
     }
-    let unreadable = format!("unreadable image {relative}");
+    let unreadable = format!("unreadable {kind} {relative}");
     let not_file = || format!("{unreadable}: {unreadable}");
     let base = root.canonicalize().map_err(|_| unreadable.clone())?;
     let path = base.join(relative).canonicalize().map_err(|_| not_file())?;
@@ -80,11 +89,10 @@ fn image_bytes(root: &Path, item: &Item) -> Result<Vec<u8>, String> {
     if !path.is_file() {
         return Err(not_file());
     }
-    let bytes = fs::read(path).map_err(|err| format!("unreadable image {relative}: {err}"))?;
-    if scm_core::content_hash_bytes(&bytes) != item.digest {
+    let bytes = fs::read(path).map_err(|err| format!("unreadable {kind} {relative}: {err}"))?;
+    if scm_core::content_hash_bytes(&bytes) != digest {
         return Err(format!(
-            "content_sha256 does not match image bytes for {}",
-            item.id
+            "content_sha256 does not match {kind} bytes for {id}"
         ));
     }
     Ok(bytes)

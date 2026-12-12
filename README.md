@@ -47,6 +47,10 @@ scm predict --model ./run/model ./new.csv
 
 See the [command reference](skills/scm/reference.md) and [CLI guide](docs/cli.md). The built binary's help reflects the current Rust flags.
 
+### Segmentation (preview)
+
+`scm dataset import --task segmentation`, `scm embed`, `scm sweep` and `scm predict` train and run a small mask predictor on frozen DINOv2 patch features. A 111-image Oxford-IIIT Pet sample reaches 0.959 mIoU on 74 held-out images in about two minutes on a CPU. See [docs/segmentation.md](docs/segmentation.md).
+
 ## Architecture
 
 ```mermaid

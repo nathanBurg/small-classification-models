@@ -47,6 +47,9 @@ pub fn run(args: &Args, json_mode: bool) -> Result<Value, CliError> {
     }
     let model = args.model.canonicalize().map_err(input_error)?;
     let manifest = scm_models::verify_artifact(&model).map_err(crate::predict::model_err)?;
+    if manifest.task.task_type == TaskType::Segmentation {
+        return Err(CliError::not_implemented("retrain for segmentation models"));
+    }
     if manifest.task.task_type != TaskType::Classification {
         return Err(CliError::not_implemented(
             "retrain for non-classification tasks",

@@ -13,16 +13,12 @@ pub fn prepare(
     embeddings: Option<&str>,
     right_embeddings: Option<&str>,
     recorded: bool,
+    task: Option<TaskSpec>,
 ) -> Result<Option<FeatureTable>, CliError> {
     let source = Path::new(dataset);
     if !source.is_dir() {
         return Ok(None);
     }
-    let task = source
-        .join("dataset.json")
-        .is_file()
-        .then(|| scm_data::dataset::read_spec(source).map(|spec| spec.task))
-        .transpose()?;
     if let Some(path) = embeddings {
         let paths = (Path::new(path), right_embeddings.map(Path::new));
         return from_file(source, paths, recorded, task).map(Some);

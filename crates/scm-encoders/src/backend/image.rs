@@ -1,20 +1,31 @@
 use std::path::Path;
 
-use ndarray::{Array2, Array4, ArrayView4, ArrayViewD, Axis};
+use ndarray::{Array2, Array3, Array4, ArrayView4, ArrayViewD, Axis, Ix3};
 use ort::{session::Session, value::ValueType};
 use scm_core::{EncoderSpec, ImagePreprocess, Modality, Pooling, PreprocessConfig, Result};
 
 use scm_embed::{PoolKind, pool};
 
 use super::{LoadedEncoder, ort_err, read_session, register_count};
-use crate::{image::preprocess_images, registry::invalid};
+use crate::grid::{HIDDEN, INPUT_SIZE, patch_geometry};
+use crate::image::{preprocess_images, preprocess_images_squash};
+use crate::{PatchGrid, patch_layout, registry::invalid};
 
-const HIDDEN: &str = "last_hidden_state";
 const POOLER: &str = "pooler_output";
 const LAST4: &str = "hidden_states_normed_last4";
 
 pub(super) fn load(spec: &EncoderSpec, model_dir: &Path) -> Result<LoadedEncoder> {
     image_preprocess(spec)?;
+    if spec.pooling == Pooling::PatchGrid {
+        patch_geometry(spec)?;
+        let session = read_session(spec, model_dir)?;
+        check_grid_output(spec, &session)?;
+        return Ok(LoadedEncoder {
+            spec: spec.clone(),
+            tokenizer: None,
+            session: Box::new(session),
+        });
+    }
     let registers = register_count(spec)?;
     last4_layers(spec)?;
     let session = read_session(spec, model_dir)?;
@@ -38,6 +49,9 @@ pub(super) fn load(spec: &EncoderSpec, model_dir: &Path) -> Result<LoadedEncoder
 impl LoadedEncoder {
     /// Preprocess encoded images and return their un-normalized embeddings.
     pub fn embed_images(&mut self, images: &[&[u8]]) -> Result<Array2<f32>> {
+        if self.spec.pooling == Pooling::PatchGrid {
+            return Err(invalid("patch_grid pooling requires embed_image_grids"));
+        }
         let preprocess = image_preprocess(&self.spec)?;
         let pixels =
             preprocess_images(images, preprocess).map_err(|err| invalid(err.to_string()))?;
@@ -46,6 +60,9 @@ impl LoadedEncoder {
 
     /// Embed preprocessed float32 NCHW pixels without further normalization.
     pub fn embed_pixels(&mut self, pixels: &Array4<f32>) -> Result<Array2<f32>> {
+        if self.spec.pooling == Pooling::PatchGrid {
+            return Err(invalid("patch_grid pooling requires embed_pixel_grids"));
+        }
         if self.spec.modality != Modality::Image {
             return Err(invalid("embed_pixels requires an image encoder"));
         }
@@ -76,6 +93,104 @@ impl LoadedEncoder {
         }
         Ok(pooled)
     }
+
+    /// Squash encoded images to 224 × 224 and extract their patch features.
+    pub fn embed_image_grids(&mut self, images: &[&[u8]]) -> Result<Vec<PatchGrid>> {
+        let preprocess = image_preprocess(&self.spec)?;
+        require_grid_pooling(&self.spec)?;
+        let pixels = preprocess_images_squash(images, preprocess, INPUT_SIZE)
+            .map_err(|err| invalid(err.to_string()))?;
+        self.embed_pixel_grids(&pixels)
+    }
+
+    /// Extract patch features from normalized 224 × 224 float32 NCHW pixels.
+    pub fn embed_pixel_grids(&mut self, pixels: &Array4<f32>) -> Result<Vec<PatchGrid>> {
+        require_grid_pooling(&self.spec)?;
+        let (batch, channels, height, width) = pixels.dim();
+        if (channels, height, width) != (3, INPUT_SIZE, INPUT_SIZE) {
+            return Err(invalid(format!(
+                "patch grid pixels must have shape [batch, 3, {INPUT_SIZE}, {INPUT_SIZE}], got {:?}",
+                pixels.shape()
+            )));
+        }
+        if pixels.iter().any(|value| !value.is_finite()) {
+            return Err(invalid("patch grid pixels must contain finite values"));
+        }
+        if batch == 0 {
+            return Ok(Vec::new());
+        }
+        let pixels = pixels.as_standard_layout();
+        let value = ort::value::TensorRef::from_array_view(pixels.view()).map_err(ort_err)?;
+        let outputs = self
+            .session
+            .run(ort::inputs!["pixel_values" => value])
+            .map_err(ort_err)?;
+        let hidden = outputs
+            .get(HIDDEN)
+            .ok_or_else(|| invalid(format!("ONNX outputs missing {HIDDEN}")))?;
+        slice_patch_grids(
+            &self.spec,
+            (batch, height, width),
+            hidden.try_extract_array::<f32>().map_err(ort_err)?,
+        )
+    }
+}
+
+fn require_grid_pooling(spec: &EncoderSpec) -> Result<()> {
+    if spec.modality != Modality::Image || spec.pooling != Pooling::PatchGrid {
+        return Err(invalid(
+            "grid embedding requires an image encoder with patch_grid pooling",
+        ));
+    }
+    Ok(())
+}
+
+fn check_grid_output(spec: &EncoderSpec, session: &Session) -> Result<()> {
+    let output = session
+        .outputs
+        .iter()
+        .find(|output| output.name == HIDDEN)
+        .ok_or_else(|| invalid(format!("ONNX outputs missing {HIDDEN}")))?;
+    let ValueType::Tensor { shape, .. } = &output.output_type else {
+        return Err(invalid(format!("{HIDDEN} must be a tensor")));
+    };
+    let [_, tokens, dim] = &shape[..] else {
+        return Err(invalid(format!("{HIDDEN} must have rank 3")));
+    };
+    // A symbolic dimension is checked after inference, using the actual tensor.
+    if let (Ok(tokens), Ok(dim)) = (usize::try_from(*tokens), usize::try_from(*dim)) {
+        patch_layout(spec, INPUT_SIZE, INPUT_SIZE, tokens, dim)?;
+    }
+    Ok(())
+}
+
+fn slice_patch_grids(
+    spec: &EncoderSpec,
+    (batch, height, width): (usize, usize, usize),
+    hidden: ArrayViewD<'_, f32>,
+) -> Result<Vec<PatchGrid>> {
+    let hidden = hidden
+        .into_dimensionality::<Ix3>()
+        .map_err(|_| invalid(format!("{HIDDEN} must have rank 3")))?;
+    let (rows, tokens, dim) = hidden.dim();
+    if rows != batch {
+        return Err(invalid(format!(
+            "{HIDDEN} returned {rows} rows for {batch} images"
+        )));
+    }
+    let layout = patch_layout(spec, height, width, tokens, dim)?;
+    if hidden.iter().any(|value| !value.is_finite()) {
+        return Err(invalid(format!("{HIDDEN} must contain finite values")));
+    }
+    Ok(hidden
+        .outer_iter()
+        .map(|image| {
+            let values = Array3::from_shape_fn((layout.grid_h, layout.grid_w, dim), |(y, x, d)| {
+                image[[layout.prefix_tokens + y * layout.grid_w + x, d]]
+            });
+            PatchGrid { layout, values }
+        })
+        .collect())
 }
 
 fn image_preprocess(spec: &EncoderSpec) -> Result<&ImagePreprocess> {
@@ -299,6 +414,48 @@ mod tests {
         spec.pooling = pooling;
         spec.dim = dim;
         spec
+    }
+
+    #[test]
+    fn slices_patch_grids_in_row_major_order_per_image() {
+        for (name, prefix, patch) in [("dinov2-small", 1, 14), ("dinov3-vits16", 5, 16)] {
+            let mut spec = spec(Pooling::PatchGrid, 2);
+            spec.name = name.into();
+            spec.extra = None;
+            let hidden = Array3::from_shape_fn((2, prefix + 6, 2), |(image, token, feature)| {
+                (100 * image + 2 * token + feature) as f32
+            });
+            let grids =
+                slice_patch_grids(&spec, (2, 2 * patch, 3 * patch), hidden.view().into_dyn())
+                    .unwrap();
+            assert_eq!(grids.len(), 2);
+            for (image, grid) in grids.iter().enumerate() {
+                assert_eq!(grid.values().dim(), (2, 3, 2));
+                assert_eq!(grid.layout().prefix_tokens, prefix);
+                let start = 100 * image + 2 * prefix;
+                let expected: Vec<_> = (start..start + 12).map(|value| value as f32).collect();
+                assert_eq!(grid.values().as_slice().unwrap(), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_bad_patch_grid_tensors() {
+        let spec = spec(Pooling::PatchGrid, 2);
+        let check = |view: ArrayViewD<'_, f32>, message: &str| {
+            let err = slice_patch_grids(&spec, (2, 28, 42), view).unwrap_err();
+            assert!(err.to_string().contains(message), "{err}");
+        };
+        check(Array2::zeros((2, 2)).view().into_dyn(), "rank 3");
+        check(Array3::zeros((1, 11, 2)).view().into_dyn(), "for 2 images");
+        check(Array3::zeros((2, 10, 2)).view().into_dyn(), "expected 5");
+        check(Array3::zeros((2, 11, 3)).view().into_dyn(), "width 3");
+        let mut hidden = Array3::zeros((2, 11, 2));
+        hidden[[1, 0, 0]] = f32::NAN;
+        check(hidden.view().into_dyn(), "finite values");
+        hidden[[1, 0, 0]] = 0.0;
+        hidden[[1, 10, 1]] = f32::INFINITY;
+        check(hidden.view().into_dyn(), "finite values");
     }
 
     #[test]

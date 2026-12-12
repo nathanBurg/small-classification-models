@@ -13,6 +13,7 @@ mod manifest;
 mod mlp_train;
 mod publish;
 mod registry;
+pub mod segment;
 mod svm_train;
 pub mod tabular;
 mod tensors;
@@ -62,16 +63,30 @@ pub struct Model {
 
 /// Verify the artifact for refitting without restoring backups or requiring a servable model.
 pub fn verify_artifact(dir: &Path) -> Result<ModelManifest, Error> {
-    Model::checked(dir, false).map(|model| model.manifest)
+    Model::checked(dir, Load::Verify).map(|model| model.manifest)
+}
+
+#[derive(PartialEq)]
+enum Load {
+    Verify,
+    Serve,
+    Predict,
 }
 
 impl Model {
     pub fn load(dir: &Path) -> Result<Self, Error> {
         publish::restore_dead_backup(dir)?;
-        Self::checked(dir, true)
+        Self::checked(dir, Load::Serve)
     }
 
-    fn checked(dir: &Path, serve: bool) -> Result<Self, Error> {
+    /// Load a portable predictor, including patch classifiers for mask prediction.
+    pub fn load_for_predict(dir: &Path) -> Result<Self, Error> {
+        publish::restore_dead_backup(dir)?;
+        Self::checked(dir, Load::Predict)
+    }
+
+    fn checked(dir: &Path, mode: Load) -> Result<Self, Error> {
+        let serve = mode != Load::Verify;
         let manifest_path = dir.join("manifest.json");
         publish::refuse_symlink(&manifest_path, "read")?;
         if !manifest_path.is_file() {
@@ -85,6 +100,9 @@ impl Model {
             })
         })?;
         let parsed = manifest::load_manifest(&text)?;
+        if mode == Load::Serve && parsed.task.task_type == TaskType::Segmentation {
+            return Err(Error::Unsupported("segmentation is only supported by predict".into()));
+        }
         registry::check_fingerprints(&parsed)?;
         if serve && parsed.portable {
             check_family(&parsed.head.family, &parsed.head.layout)?;
@@ -234,7 +252,7 @@ impl Model {
         // Ranking, anomaly, similarity, and quality scoring are pointwise regression
         // in artifact.py (`_AS_REGRESSION`).
         let task = match self.manifest.task.task_type {
-            TaskType::Classification => "classification",
+            TaskType::Classification | TaskType::Segmentation => "classification",
             TaskType::Regression
             | TaskType::Reranking
             | TaskType::RelevanceScoring

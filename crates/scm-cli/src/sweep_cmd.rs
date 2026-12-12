@@ -15,6 +15,30 @@ pub fn run(
     json_mode: bool,
 ) -> Result<serde_json::Value, CliError> {
     let source = Path::new(args.dataset);
+    let spec = source
+        .join("dataset.json")
+        .is_file()
+        .then(|| scm_data::dataset::read_spec(source))
+        .transpose();
+    // Keep split errors ahead of dataset errors for the existing sweep path.
+    let task = match spec {
+        Ok(Some(spec)) if spec.task.task_type == scm_core::TaskType::Segmentation => {
+            if embeddings.is_some() || right_embeddings.is_some() || split.is_some() {
+                return Err(CliError::new(
+                    "INVALID_INPUT",
+                    "segmentation sweeps use the grid cache and image-grouped folds",
+                ));
+            }
+            return crate::sweep_segmentation::run(args, spec, json_mode);
+        }
+        other => other.map(|spec| spec.map(|s| s.task)),
+    };
+    if args.task.trim() == "segmentation" {
+        return Err(CliError::new(
+            "INVALID_INPUT",
+            "segmentation sweep requires an imported segmentation dataset",
+        ));
+    }
     let split = split.filter(|_| source.is_dir());
     let recorded = split
         .map(|name| scm_data::split::read_cv(source, name))
@@ -24,6 +48,7 @@ pub fn run(
         embeddings,
         right_embeddings,
         recorded.is_some(),
+        task?,
     )?;
     checkpoint()?;
     let cv = split.zip(recorded).map(|(name, recorded)| NamedCv {

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+### Added
+- Segmentation preview: `scm dataset import --task segmentation`, patch-grid `scm embed`, `scm sweep` with image-grouped folds and mIoU ranking, and `scm predict --out` mask PNGs. See docs/segmentation.md.
+
 ## 0.1.1 - 2026-12-08
 ### Fixed
 - Public GitHub Actions CI: gitleaks false positives on pinned tokenizer revisions, RustSec advisories RUSTSEC-2026-0595, -0649, -0650 and -0659 (parquet 59.3.3, serde_json 1.0.157), and tests that depended on the checkout being outside $HOME.

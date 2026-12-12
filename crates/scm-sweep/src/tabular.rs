@@ -206,7 +206,7 @@ fn run_pipeline(
     let (task, names, targets) = resolve_task(asked, &table, source)?;
     let pair_width = table.pair_width;
     let strategy = crate::split_name(task);
-    let metric = if task == Task::Classification { "accuracy" } else { crate::primary(task) };
+    let metric = if task == Task::Classification { "accuracy" } else { crate::primary(task).map_err(lift)? };
     let primary = if args.objectives.is_some() {
         table
             .task
@@ -214,7 +214,7 @@ fn run_pipeline(
             .filter(|spec| spec.task_type == task)
             .and_then(|spec| spec.primary_metric.as_deref())
             .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| crate::primary(task))
+            .map_or_else(|| crate::primary(task).map_err(lift), Ok)?
     } else {
         metric
     }
@@ -576,6 +576,9 @@ fn resolve_task(asked: &str, table: &Table, source: &Path) -> Result<(Task, Vec<
     } else {
         Task::Classification
     };
+    if task == Task::Segmentation {
+        return Err(err("NOT_IMPLEMENTED", "segmentation is not implemented yet"));
+    }
     if task != Task::Classification {
         if task == Task::Similarity && (!all_finite || table.pair_width.is_none()) {
             return Err(err(

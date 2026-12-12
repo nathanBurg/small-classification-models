@@ -101,7 +101,8 @@
         "cls+mean",
         "pooler",
         "last4",
-        "gap"
+        "gap",
+        "patch_grid"
       ]
     },
     "dim": {

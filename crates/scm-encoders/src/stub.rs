@@ -3,8 +3,8 @@ use std::path::Path;
 use ndarray::{Array2, Array4};
 use scm_core::{EncoderSpec, Error, Result};
 
-use crate::EncoderInfo;
 use crate::registry::encoder_info;
+use crate::{EncoderInfo, PatchGrid};
 
 pub struct LoadedEncoder {
     spec: EncoderSpec,
@@ -52,6 +52,16 @@ impl LoadedEncoder {
 
     /// Embed a batch of preprocessed float32 NCHW pixels.
     pub fn embed_pixels(&mut self, _pixels: &Array4<f32>) -> Result<Array2<f32>> {
+        Err(unavailable())
+    }
+
+    /// Extract patch grids from a batch of encoded images.
+    pub fn embed_image_grids(&mut self, _images: &[&[u8]]) -> Result<Vec<PatchGrid>> {
+        Err(unavailable())
+    }
+
+    /// Extract patch grids from preprocessed float32 NCHW pixels.
+    pub fn embed_pixel_grids(&mut self, _pixels: &Array4<f32>) -> Result<Vec<PatchGrid>> {
         Err(unavailable())
     }
 

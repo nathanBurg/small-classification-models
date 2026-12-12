@@ -20,6 +20,82 @@ fn load(relative: &str) -> Value {
 }
 
 #[test]
+fn segmentation_fixtures_round_trip() {
+    let dataset_json = load("fixtures/valid/dataset_spec_segmentation.json");
+    let dataset: DatasetSpec = serde_json::from_value(dataset_json.clone()).unwrap();
+    assert_eq!(dataset.task.task_type, TaskType::Segmentation);
+    assert!(!dataset.task.task_type.is_ranking());
+    let labels = dataset.task.segmentation.as_ref().unwrap();
+    assert_eq!(labels.class_map[&1], "pet");
+    assert_eq!(labels.ignore_index, None);
+    assert_eq!(serde_json::to_value(&dataset).unwrap(), dataset_json);
+
+    let model_json = load("fixtures/valid/model_manifest_segmentation.json");
+    let model: ModelManifest = serde_json::from_value(model_json.clone()).unwrap();
+    assert_eq!(model.task.task_type, TaskType::Segmentation);
+    assert_eq!(
+        model.task.segmentation.as_ref().unwrap().ignore_index,
+        Some(255)
+    );
+    assert_eq!(model.encoders[0].pooling, scm_core::Pooling::PatchGrid);
+    assert_eq!(model.inference.segmentation.as_ref().unwrap().grid_h, 16);
+    assert_eq!(serde_json::to_value(&model).unwrap(), model_json);
+
+    let bad = load("fixtures/invalid/model_manifest_segmentation_unknown_field.json");
+    let error = serde_json::from_value::<ModelManifest>(bad).unwrap_err();
+    assert!(
+        error.to_string().contains("unknown field `extra`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn existing_spec_and_manifest_serialization_is_unchanged() {
+    // Hashes of the compact Rust serialization captured before adding segmentation.
+    fn check(value: &impl serde::Serialize, expected: &str) {
+        let bytes = serde_json::to_vec(value).unwrap();
+        assert_eq!(scm_core::content_hash_bytes(&bytes), expected);
+    }
+
+    let dataset: DatasetSpec =
+        serde_json::from_value(load("fixtures/valid/dataset_spec.json")).unwrap();
+    check(
+        &dataset,
+        "b695b939a6b74c08a19cda6cef9dc4cd0a7d5facd67a2cd9f3258af89e4801d1",
+    );
+    assert_eq!(
+        scm_core::fingerprint(&serde_json::to_value(&dataset).unwrap()).unwrap(),
+        "3d5a826f1504db2e38ebbb33ccd5be9f78ddc798ae68a5a1d1d33125e6bf15a1"
+    );
+
+    let manifest: ModelManifest =
+        serde_json::from_value(load("fixtures/valid/model_manifest.json")).unwrap();
+    // The manifest contains HashMaps whose key order varies between runs.
+    assert_eq!(
+        scm_core::fingerprint(&serde_json::to_value(&manifest).unwrap()).unwrap(),
+        "0313cb15fc592a7f67a21f0aea806d08bc9d2268eb5cf110f12fa5ddfa186676"
+    );
+
+    for (name, bytes_hash, fingerprint) in [
+        (
+            "encoder_spec_image",
+            "e0588d9f27e62cc4ef798d1d8a26fdb6152598a0cadddeaf03b95e716ae0682e",
+            "1c06a8cc1a44504698320cebe8a86a7bd87df36ba2e277d4265b482855fd6826",
+        ),
+        (
+            "encoder_spec_text",
+            "a16c2b4c152fbac9cdb9da6c7593f4afa8a2dfcdb3014cfa4625f325e8526872",
+            "5923153160c2a799f8dbed4e78d88e58a4c03e2725f8752173b9d21678ba9086",
+        ),
+    ] {
+        let spec: EncoderSpec =
+            serde_json::from_value(load(&format!("fixtures/valid/{name}.json"))).unwrap();
+        check(&spec, bytes_hash);
+        assert_eq!(spec.fingerprint().unwrap(), fingerprint, "{name}");
+    }
+}
+
+#[test]
 fn encoder_spec_onnx_outputs_round_trip() {
     let mut fixture = load("fixtures/valid/encoder_spec_image.json");
     let original: EncoderSpec = serde_json::from_value(fixture.clone()).unwrap();
@@ -372,18 +448,6 @@ fn trial_result_serde_dumps_omit_null_n_folds() {
     assert!(seen >= 3, "expected trial result fixtures, saw {seen}");
 }
 
-fn task_label(task: TaskType) -> &'static str {
-    match task {
-        TaskType::Classification => "classification",
-        TaskType::Regression => "regression",
-        TaskType::Reranking => "reranking",
-        TaskType::RelevanceScoring => "relevance_scoring",
-        TaskType::QualityScoring => "quality_scoring",
-        TaskType::AnomalyDetection => "anomaly_detection",
-        TaskType::Similarity => "similarity",
-    }
-}
-
 #[test]
 fn task_enum_default_primary_and_variants_agree() {
     let schema = load("schemas/metrics_registry.json");
@@ -409,19 +473,26 @@ fn task_enum_default_primary_and_variants_agree() {
         TaskType::QualityScoring,
         TaskType::AnomalyDetection,
         TaskType::Similarity,
+        TaskType::Segmentation,
     ];
     let mut variant_names: Vec<String> = variants
         .iter()
         .cloned()
-        .map(task_label)
+        .map(TaskType::name)
         .map(str::to_string)
         .collect();
     variant_names.sort();
-    assert_eq!(schema_tasks, primary_keys);
+    assert_eq!(
+        schema_tasks
+            .iter()
+            .filter(|name| *name != "segmentation")
+            .collect::<Vec<_>>(),
+        primary_keys.iter().collect::<Vec<_>>()
+    );
     assert_eq!(schema_tasks, variant_names);
     for name in &schema_tasks {
         let parsed: TaskType = serde_json::from_str(&format!("\"{name}\"")).unwrap();
-        assert_eq!(task_label(parsed), name);
+        assert_eq!(parsed.name(), name);
     }
 }
 
