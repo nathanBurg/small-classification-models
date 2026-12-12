@@ -463,3 +463,63 @@ fn segmentation_sweep_validates_mode_inputs() {
         "linear_svr does not support classification",
     );
 }
+
+#[test]
+fn segmentation_sweep_excludes_svc_when_refit_rows_exceed_kernel_cache() {
+    use scm_sweep::SweepArgs;
+    let mut table = Fixture::new(2, 2, 14).load().unwrap();
+    // 160 images x 64 patches = 10,240 rows, above the 7,240-row SVC kernel cache limit,
+    // while each 2-fold training half stays below it.
+    let (images, patches) = (160, 64);
+    let rows = images * patches;
+    table.width = 2;
+    table.x = (0..rows)
+        .flat_map(|row| {
+            let class = (row % 3) as f64;
+            [class * 3.0 + (row % 7) as f64 * 0.1, class * -2.0 + (row % 5) as f64 * 0.1]
+        })
+        .collect();
+    table.y = (0..rows).map(|row| [0, 1, 2][row % 3]).collect();
+    table.image = (0..rows).map(|row| row / patches).collect();
+    table.item_ids = (0..images).map(|i| format!("image{i}")).collect();
+    table.share = vec![1.0; rows];
+    let progress = |_: usize, _: usize| Ok(());
+    let args = SweepArgs {
+        dataset: "unused",
+        preset: "app_baseline",
+        out: "unused",
+        stub_encoder: false,
+        folds: 2,
+        task: "segmentation",
+        seed: 12,
+        batch_size: 32,
+        device: "cpu",
+        modality: None,
+        time_budget: "5m",
+        max_trials: None,
+        max_minutes: None,
+        cancelled: || false,
+        progress: &progress,
+        max_threads: None,
+        max_memory: None,
+        feature_ops: None,
+        objectives: None,
+    };
+    let all: Vec<_> = (0..rows).collect();
+    assert!(subsample_train(&table, &all, 12, 2).len() > SVC_KERNEL_MAX_ROWS);
+
+    let (result, _) = scm_sweep::segmentation::fit(&args, &table).expect("sweep refits without TRAIN_FAILED");
+    assert!(result.best.is_some());
+    assert!(result.trials.iter().filter(|t| t.status == TrialStatus::Ok).all(|t| t.config.family != scm_core::ModelFamily::Svc));
+    let excluded: Vec<_> = result.trials.iter().filter(|t| t.status == TrialStatus::Pruned).collect();
+    assert_eq!(excluded.len(), 1);
+    assert_eq!(excluded[0].config.family, scm_core::ModelFamily::Svc);
+    assert!(excluded[0].error.as_deref().unwrap().starts_with("svc excluded"));
+    assert!(!result.leaderboard.iter().any(|row| row.trial_id == excluded[0].trial_id));
+
+    // Below the limit SVC stays a candidate and no exclusion is logged.
+    let small = Fixture::new(2, 2, 14).load().unwrap();
+    let (result, _) = scm_sweep::segmentation::fit(&args, &small).unwrap();
+    assert!(result.trials.iter().all(|t| t.status != TrialStatus::Pruned));
+    assert!(result.trials.iter().any(|t| t.config.family == scm_core::ModelFamily::Svc));
+}
