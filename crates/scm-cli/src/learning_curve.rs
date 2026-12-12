@@ -27,6 +27,11 @@ pub fn run(args: &Args, json_mode: bool) -> Result<Value, CliError> {
         "Pass a directory that contains manifest.json",
     )?;
     let manifest = scm_models::verify_artifact(&args.model).map_err(crate::predict::model_err)?;
+    if manifest.task.task_type == scm_core::TaskType::Segmentation {
+        return Err(CliError::not_implemented(
+            "learning-curve for segmentation models",
+        ));
+    }
     let [encoder] = manifest.encoders.as_slice() else {
         return Err(invalid("refit supports exactly one encoder"));
     };

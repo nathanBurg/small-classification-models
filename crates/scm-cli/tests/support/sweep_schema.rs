@@ -8,7 +8,7 @@ fn read_schema(file: &str) -> Value {
     serde_json::from_str(&fs::read_to_string(root.join(file)).unwrap()).unwrap()
 }
 
-// Expand the two contracts' acyclic references for the CLI schema helper.
+// Expand the contracts' acyclic references for the CLI schema helper.
 fn expand(value: &Value, root: &Value) -> Value {
     if let Some(reference) = value["$ref"].as_str() {
         let (file, pointer) = reference.split_once('#').unwrap();
@@ -56,4 +56,13 @@ pub fn validate_artifacts(dir: &Path) {
     for (index, line) in raw.lines().enumerate() {
         check(&trial, line, &format!("{}:{}", path.display(), index + 1));
     }
+}
+
+#[allow(dead_code)]
+pub fn validate_manifest(path: &Path) -> Value {
+    let manifest = read_schema("model_manifest.json");
+    let value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    schema::validate(&expand(&manifest, &manifest), &value)
+        .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    value
 }

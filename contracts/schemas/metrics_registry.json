@@ -52,7 +52,8 @@
         "relevance_scoring",
         "quality_scoring",
         "anomaly_detection",
-        "similarity"
+        "similarity",
+        "segmentation"
       ]
     },
     "direction": { "type": "string", "enum": ["maximize", "minimize"] },

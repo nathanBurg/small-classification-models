@@ -100,6 +100,11 @@ A legacy DINOv2-small export, pinned by the dinov2-small golden-set manifest, is
 - **Digits test fixture.** [`crates/scm-models/tests/linear_svm_train/digits.u8`](../crates/scm-models/tests/linear_svm_train/ATTRIBUTION.md)
   is the scikit-learn digits dataset, from the UCI *Optical Recognition of Handwritten Digits*
   dataset (Alpaydin & Kaynak, 1998, CC BY 4.0).
+- **Segmentation preview.** [docs/segmentation.md](segmentation.md) and the images in
+  [docs/assets/segmentation/](assets/segmentation) use The Oxford-IIIT Pet Dataset
+  (O. M. Parkhi, A. Vedaldi, A. Zisserman, C. V. Jawahar, *Cats and Dogs*, IEEE CVPR 2012),
+  licensed CC BY-SA 4.0; the image copyright remains with the original owners. The preview
+  images are derived from it and carry the same license.
 - **Benchmark datasets.** Each benchmark config under [`benchmarks/configs/`](../benchmarks/configs)
   records the dataset license (`dataset.license`, `license_class`) and the paper that reports
   the reference number. The policy is in [benchmarks/README.md](../benchmarks/README.md).

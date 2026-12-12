@@ -114,7 +114,8 @@
             "relevance_scoring",
             "quality_scoring",
             "anomaly_detection",
-            "similarity"
+            "similarity",
+            "segmentation"
           ]
         },
         "target": {
@@ -140,6 +141,20 @@
         },
         "primary_metric": {
           "type": "string"
+        },
+        "segmentation": {
+          "type": "object",
+          "required": ["class_map", "mask_format"],
+          "properties": {
+            "class_map": {
+              "type": "object",
+              "propertyNames": {"pattern": "^(0|[1-9][0-9]*)$"},
+              "additionalProperties": {"type": "string"}
+            },
+            "ignore_index": {"type": "integer", "minimum": 0, "maximum": 4294967295, "default": 255},
+            "mask_format": {"const": "png_indexed"}
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -177,7 +192,8 @@
             "cls+mean",
             "pooler",
             "last4",
-            "gap"
+            "gap",
+            "patch_grid"
           ]
         },
         "dim": {
@@ -433,6 +449,20 @@
           "items": {
             "type": "string"
           }
+        },
+        "segmentation": {
+          "type": "object",
+          "required": ["grid_h", "grid_w", "patch_size", "prefix_tokens", "input_size", "resize", "upsample"],
+          "properties": {
+            "grid_h": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "grid_w": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "patch_size": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "prefix_tokens": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "input_size": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Side length of the square encoder input in pixels"},
+            "resize": {"const": "squash"},
+            "upsample": {"const": "bilinear"}
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

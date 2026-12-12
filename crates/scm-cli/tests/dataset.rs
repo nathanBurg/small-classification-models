@@ -1164,3 +1164,81 @@ fn folder_paths_and_symlinks() {
     assert_invalid(import(), r"invalid item_id 'cat/bad\t.jpg'");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn import_and_inspect_segmentation_folder() {
+    // One 8-bit grayscale pixel at index 0.
+    const PNG: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0,
+        0, 0, 0, 58, 126, 155, 85, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2, 0, 1,
+        72, 175, 164, 113, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+    let root = scratch();
+    let src = root.join("source");
+    let dest = root.join("segmentation");
+    fs::create_dir_all(src.join("images")).unwrap();
+    fs::create_dir_all(src.join("masks")).unwrap();
+    fs::write(src.join("classes.json"), r#"{"0":"background"}"#).unwrap();
+    fs::write(src.join("images/a.png"), PNG).unwrap();
+    let args = |dest| {
+        [
+            "dataset",
+            "import",
+            src.to_str().unwrap(),
+            "--task",
+            "segmentation",
+            "--out",
+            dest,
+            "--json",
+        ]
+    };
+    let (code, stdout, stderr) = run(&args(dest.to_str().unwrap()));
+    assert_eq!(code, 5, "{stderr}{stdout}");
+    let err = envelope(&stdout, false);
+    assert_eq!(err["error"]["code"], "INVALID_INPUT");
+    assert!(
+        err["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("masks/a.png")
+    );
+    assert!(!dest.exists());
+
+    fs::write(src.join("masks/a.png"), PNG).unwrap();
+    let (code, stdout, stderr) = run(&args(dest.to_str().unwrap()));
+    assert_eq!(code, 0, "{stderr}{stdout}");
+    assert_eq!(envelope(&stdout, true)["data"]["target"], "mask");
+    let dest = dest.to_str().unwrap();
+    let (code, stdout, stderr) = run(&["dataset", "inspect", dest, "--json"]);
+    assert_eq!(code, 0, "{stderr}{stdout}");
+    let data = &envelope(&stdout, true)["data"];
+    assert_eq!(data["task"], "segmentation");
+    assert_eq!(data["labels"], serde_json::json!(["background"]));
+    assert_eq!(data["n_classes"], 1);
+    assert_eq!(data["ignore_index"], 255);
+    let (code, stdout, stderr) = run(&["sweep", dest, "--task", "segmentation", "--json"]);
+    assert_eq!(code, 5, "{stderr}{stdout}");
+    let error = &envelope(&stdout, false)["error"];
+    assert_eq!(error["code"], "INVALID_INPUT");
+    assert_eq!(error["hint"], "Run scm embed first");
+
+    for args in [
+        vec!["sweep", dest],
+        vec!["embed", dest],
+        vec!["train", dest],
+    ] {
+        let mut args = args;
+        args.push("--json");
+        let (code, stdout, stderr) = run(&args);
+        assert!(matches!(code, 5 | 6), "{args:?} {stderr}{stdout}");
+        let error = envelope(&stdout, false);
+        assert!(
+            matches!(
+                error["error"]["code"].as_str(),
+                Some("NOT_IMPLEMENTED" | "INVALID_INPUT")
+            ),
+            "{error}"
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}

@@ -377,14 +377,7 @@ pub fn preprocess_images(
             } else {
                 (scale_long(rgb.width, rgb.height), shortest)
             };
-            let filter = match preprocess.interp.as_deref() {
-                None | Some("" | "bicubic") => Filter::Bicubic,
-                Some("bilinear") => Filter::Bilinear,
-                Some(other) => {
-                    let name = quoted(other);
-                    return Err(Error(format!("unsupported preprocess.interp {name}")));
-                }
-            };
+            let filter = resize_filter(preprocess)?;
             rgb = resize_pil(&rgb, width, height, filter)?;
         }
         if let Some(crop) = &preprocess.crop {
@@ -400,5 +393,36 @@ pub fn preprocess_images(
     }
     let (width, height) = shape.unwrap_or_default();
     Array4::from_shape_vec((images.len(), 3, height, width), data)
+        .map_err(|err| Error(err.to_string()))
+}
+
+fn resize_filter(preprocess: &ImagePreprocess) -> Result<Filter, Error> {
+    match preprocess.interp.as_deref() {
+        None | Some("" | "bicubic") => Ok(Filter::Bicubic),
+        Some("bilinear") => Ok(Filter::Bilinear),
+        Some(other) => {
+            let name = quoted(other);
+            Err(Error(format!("unsupported preprocess.interp {name}")))
+        }
+    }
+}
+
+/// Resize the whole image directly to a square, then normalize to float32 NCHW.
+pub fn preprocess_images_squash(
+    images: &[&[u8]],
+    preprocess: &ImagePreprocess,
+    side: usize,
+) -> Result<Array4<f32>, Error> {
+    pixel_count(side, side)?;
+    let filter = resize_filter(preprocess)?;
+    let mut data = Vec::new();
+    for &bytes in images {
+        let rgb = resize_pil(&decode_rgb(bytes)?, side, side, filter)?;
+        let frame = normalize(&rgb, preprocess)?;
+        data.try_reserve(frame.len())
+            .map_err(|err| Error(err.to_string()))?;
+        data.extend(frame);
+    }
+    Array4::from_shape_vec((images.len(), 3, side, side), data)
         .map_err(|err| Error(err.to_string()))
 }

@@ -59,7 +59,7 @@ pub fn run(
         .with_hint("Check that the path exists and is readable"));
     }
     let csv = dataset.join("data.csv");
-    let task = task_name(&loaded.manifest.task.task_type);
+    let task = loaded.manifest.task.task_type.name();
     let (table, raw, embedded) = if csv.is_file() {
         if latency {
             return Err(invalid("--latency requires raw tabular data"));
@@ -510,18 +510,6 @@ fn limit(raw: Option<&str>) -> Result<Threads, CliError> {
         })
         .collect();
     Ok(Threads(prior))
-}
-
-fn task_name(task: &TaskType) -> &'static str {
-    match task {
-        TaskType::Classification => "classification",
-        TaskType::Regression => "regression",
-        TaskType::Reranking => "reranking",
-        TaskType::RelevanceScoring => "relevance_scoring",
-        TaskType::QualityScoring => "quality_scoring",
-        TaskType::AnomalyDetection => "anomaly_detection",
-        TaskType::Similarity => "similarity",
-    }
 }
 
 fn finish(data: &Value, json_mode: bool) -> Result<(), CliError> {

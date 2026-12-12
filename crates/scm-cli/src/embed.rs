@@ -9,6 +9,8 @@ use serde_json::json;
 mod fusion;
 #[path = "embed_image.rs"]
 mod image;
+#[path = "embed_segmentation.rs"]
+mod segmentation;
 
 pub struct Args<'a> {
     pub dataset: &'a str,
@@ -38,6 +40,9 @@ fn run_with(args: Args<'_>, encode: fusion::Encode) -> Result<serde_json::Value,
     let device = normalize_device(args.device)?;
     let dataset_dir = dataset_dir(args.dataset)?;
     let dataset = read_spec(&dataset_dir)?;
+    if dataset.task.task_type == TaskType::Segmentation {
+        return segmentation::run(&args, &dataset_dir, &dataset, device);
+    }
     let registry = registry_path(args.registry)?;
     let specs = scm_encoders::load_registry(&registry).map_err(core_err)?;
     let spec = scm_encoders::lookup_encoder(&specs, args.encoder)
@@ -46,7 +51,14 @@ fn run_with(args: Args<'_>, encode: fusion::Encode) -> Result<serde_json::Value,
     match spec.modality {
         Modality::Tabular | Modality::Multimodal => {
             let report = fusion::run(&args, &dataset_dir, &dataset, spec, &specs, encode)?;
-            return finish(&args, &dataset_dir, &dataset, device, report);
+            return finish(
+                &args,
+                &dataset_dir,
+                &dataset,
+                device,
+                report,
+                serde_json::Value::Null,
+            );
         }
         Modality::Audio => return Err(CliError::not_implemented("audio encoders")),
         _ => {}
@@ -125,6 +137,7 @@ fn run_with(args: Args<'_>, encode: fusion::Encode) -> Result<serde_json::Value,
             n_embedded,
             errors,
         },
+        serde_json::Value::Null,
     )
 }
 
@@ -144,6 +157,7 @@ fn finish(
     dataset: &DatasetSpec,
     device: &str,
     report: Report,
+    extra: serde_json::Value,
 ) -> Result<serde_json::Value, CliError> {
     let Report {
         spec,
@@ -158,7 +172,7 @@ fn finish(
     let n_skipped = n_items - n_embedded - n_failed;
     let job_id = format!("embed-{}", spec.name);
     crate::progress::embed(args.json_mode, &job_id, n_items, n_items, "done")?;
-    let data = json!({
+    let mut data = json!({
         "command": "embed",
         "dataset_dir": absolute(dataset_dir),
         "encoder": spec.name,
@@ -177,6 +191,9 @@ fn finish(
         "errors": errors,
         "cache_root": absolute(&root),
     });
+    if let serde_json::Value::Object(extra) = extra {
+        data.as_object_mut().unwrap().extend(extra);
+    }
     if let Some(first) = errors.first() {
         let mut err = train(format!(
             "embed failed for {n_failed} items ({}: {})",

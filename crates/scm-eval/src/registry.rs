@@ -126,6 +126,9 @@ impl MetricRegistry {
             TaskType::QualityScoring => &primary.quality_scoring,
             TaskType::AnomalyDetection => &primary.anomaly_detection,
             TaskType::Similarity => &primary.similarity,
+            TaskType::Segmentation => {
+                return Err(RegistryError("segmentation is not implemented yet".into()));
+            }
         })
     }
 }

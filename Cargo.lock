@@ -2101,6 +2101,7 @@ name = "scm-data"
 version = "0.1.1"
 dependencies = [
  "parquet",
+ "png",
  "scm-core",
  "serde",
  "serde_json",
@@ -2146,6 +2147,7 @@ dependencies = [
  "hex",
  "libc",
  "ndarray",
+ "png",
  "safetensors",
  "scm-core",
  "scm-embed",

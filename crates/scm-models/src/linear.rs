@@ -84,7 +84,7 @@ pub(crate) fn argmax(row: &[f64]) -> usize {
         .fold(0, |best, (index, value)| if *value > row[best] { index } else { best })
 }
 
-fn probs(scores: &[Vec<f64>], binary: bool) -> Vec<Vec<f64>> {
+pub(crate) fn probs(scores: &[Vec<f64>], binary: bool) -> Vec<Vec<f64>> {
     scores
         .iter()
         .map(|row| {

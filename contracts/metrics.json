@@ -337,6 +337,33 @@
       "needs_proba": false,
       "needs_scores": true,
       "description": "Pearson linear correlation coefficient"
+    },
+    {
+      "name": "miou",
+      "tasks": ["segmentation"],
+      "direction": "maximize",
+      "range": [0, 1],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Mean intersection over union across classes"
+    },
+    {
+      "name": "pixel_accuracy",
+      "tasks": ["segmentation"],
+      "direction": "maximize",
+      "range": [0, 1],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Fraction of evaluated pixels classified correctly"
+    },
+    {
+      "name": "mean_class_accuracy",
+      "tasks": ["segmentation"],
+      "direction": "maximize",
+      "range": [0, 1],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Mean per-class pixel accuracy"
     }
   ],
   "system_metrics": [

@@ -108,8 +108,21 @@ pub fn validate(schema: &Value, value: &Value) -> Result<(), String> {
     Ok(())
 }
 
-// Only the anchored `^[class]{n}$` form the contracts use; anything else fails loudly.
 fn pattern_ok(pattern: &str, text: &str) -> Result<(), String> {
+    if pattern == "^(0|[1-9][0-9]*)$" {
+        let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+        return (digits && (text == "0" || !text.starts_with('0')))
+            .then_some(())
+            .ok_or_else(|| format!("does not match {pattern}"));
+    }
+    if pattern == "^scm-model-[A-Z0-9]{26}$" {
+        return pattern_ok(
+            "^[A-Z0-9]{26}$",
+            text.strip_prefix("scm-model-")
+                .ok_or("invalid artifact id")?,
+        );
+    }
+    // The remaining supported patterns are fixed-width character ranges.
     let parsed = pattern
         .strip_prefix("^[")
         .and_then(|rest| rest.strip_suffix("}$"))

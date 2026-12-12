@@ -107,6 +107,35 @@ A missing key is exit 5 (`INVALID_INPUT`). Human stderr is `scm: cache miss`
 and then every missing key, one per line. `--json` puts that same text in
 `error.message`.
 
+### Segmentation masks
+
+```sh
+scm predict --model run/model --cache ./cache --out masks
+```
+
+For a segmentation sweep, this scores the embedded images from the model's
+dataset version. To select images, pass `--keys FILE` or append image paths.
+The mask ID is the dataset item ID, the requested hash, or the file stem,
+respectively. Images must already be cached. For caches without original
+dimensions, pass image paths or rerun `scm embed` to record the dimensions.
+
+`--out` must be a new or empty directory, and the path itself must not be a
+symlink. `--out` is rejected with exit 5 (`INVALID_INPUT`) if it contains a
+`.` or `..` path component, checked before touching the filesystem; for
+example, `--out new/../occupied` does not reach `occupied`. Absolute paths
+are allowed. Symlinks in ancestor directories are allowed, as in normal Unix
+behavior (macOS `/tmp` is a symlink), so `--out lnk/masks` writes into the
+symlink target. The path rules, duplicate ids, and every input are checked
+before any file is written, so a rejected run leaves nothing behind. Each
+`<out>/masks/<id>.png` is an original-size 8-bit grayscale mask with the
+original class indices. `<out>/predictions.json` contains the model's
+`class_map` and one entry in `rows` per image with `id`, `width`, `height`,
+relative `mask` path (`masks/<id>.png`), and `class_fractions` by index.
+Mask paths are compared case-insensitively: ids that differ only by case, or
+where one mask path is a directory of another, are rejected. Output is staged
+in a temporary sibling directory and moved into `--out` only when complete, so
+a failure never leaves partial output.
+
 ## Rust `scm embed`
 
 ```text

@@ -28,6 +28,11 @@ impl std::fmt::Debug for LoadedEncoder {
 }
 
 pub fn load_encoder(spec: &EncoderSpec, model_dir: &Path) -> Result<LoadedEncoder> {
+    if spec.pooling == Pooling::PatchGrid && spec.modality != Modality::Image {
+        return Err(Error::NotImplemented(
+            "patch_grid pooling is not implemented yet".into(),
+        ));
+    }
     match spec.modality {
         Modality::Text => Ok(LoadedEncoder {
             spec: spec.clone(),

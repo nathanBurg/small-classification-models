@@ -21,6 +21,7 @@
 pub mod batched;
 pub mod learning_curve;
 pub mod parquet;
+pub mod segmentation;
 
 use scm_core::{CvInfo, EncoderFeatureRef, Error, FeatureConfig, FeatureOp, FusionMethod, ModelFamily, Pooling, Result, SweepSummary, TrainerBackend, TrialConfig, TrialResult, TrialStatus};
 use scm_models::{
@@ -51,14 +52,15 @@ const MIX_R: u32 = 0x4973f715;
 
 pub use scm_core::TaskType as Task;
 
-fn primary(task: Task) -> &'static str {
-    match task {
+fn primary(task: Task) -> Result<&'static str> {
+    Ok(match task {
         Task::Classification => "macro_f1",
         Task::Regression | Task::QualityScoring => "rmse",
         Task::AnomalyDetection => "auroc",
         Task::Similarity => "spearman",
         Task::Reranking | Task::RelevanceScoring => "ndcg@10",
-    }
+        Task::Segmentation => return Err(Error::NotImplemented("segmentation is not implemented yet".into())),
+    })
 }
 
 fn metric_weight(metric: &str) -> f64 {
@@ -186,7 +188,7 @@ impl Family {
     }
 }
 
-/// Refit of the winning trial on every row.
+/// Refit of the winning trial on the selected training rows.
 pub enum Head {
     Linear(LinearHead),
     Svc(SvcHead),
@@ -311,8 +313,14 @@ enum FitOutcome {
     Cancelled,
 }
 
+struct SegmentationMode {
+    class_indices: Vec<u32>,
+    refit_rows: Vec<usize>,
+}
+
 pub struct Sweeper {
     config: SweepConfig,
+    segmentation: Option<SegmentationMode>,
     ops: Vec<FeatureOp>,
     preset_encoder: Option<String>,
     measure_objectives: bool,
@@ -323,6 +331,7 @@ impl Sweeper {
     pub fn new(config: SweepConfig) -> Self {
         Self {
             config,
+            segmentation: None,
             ops: Vec::new(),
             preset_encoder: None,
             measure_objectives: false,
@@ -342,6 +351,14 @@ impl Sweeper {
         self
     }
 
+    /// Enable patch classification for a segmentation task with image-grouped
+    /// folds. Dense labels index `class_indices`, and `refit_rows` select the
+    /// training data for the final head and objective probes.
+    pub fn with_segmentation(mut self, class_indices: Vec<u32>, refit_rows: Vec<usize>) -> Self {
+        self.segmentation = Some(SegmentationMode { class_indices, refit_rows });
+        self
+    }
+
     pub fn fit(&self, data: &Dataset) -> Result<SweepResult> {
         match self.fit_refitting(data, (None, None), None, Instant::now, || false, |_, _, _| Ok(()))? {
             FitOutcome::Complete(result) => Ok(*result),
@@ -358,20 +375,31 @@ impl Sweeper {
         cancelled: impl Fn() -> bool,
         mut completed: impl FnMut(Option<&mut TrialResult>, usize, usize) -> Result<()>,
     ) -> Result<FitOutcome> {
+        let task = self.config.task;
+        let (segmentation, model_task) = if task == Task::Segmentation {
+            let mode = self.segmentation.as_ref().ok_or_else(|| Error::NotImplemented("segmentation is not implemented yet".into()))?;
+            if self.config.folds.is_none() {
+                return Err(invalid("segmentation sweep needs image-grouped folds"));
+            }
+            (Some(mode), Task::Classification)
+        } else {
+            (None, task)
+        };
         if self.config.max_minutes == Some(0) {
             return Err(invalid("max_minutes must be >= 1"));
         }
         let portable = resume.is_some();
         let (grid, logged) = match resume {
             Some(resume) => (resume.plan.grid, resume.logged),
-            None => (expand(&self.config, self.max_memory_mb)?, Vec::new()),
+            None => (expand_for_task(&self.config, model_task, self.max_memory_mb)?, Vec::new()),
         };
         let mut next_id = logged.iter().filter_map(|trial| train_plan::trial_number(&trial.trial_id)).max().map_or(0, |id| id.saturating_add(1));
         let mut logged = logged.into_iter().fold(HashMap::<_, Vec<_>>::new(), |mut by_hash, trial| {
             by_hash.entry(trial.config_hash.clone()).or_default().push(trial);
             by_hash
         });
-        let n = check_data(&self.config, data)?;
+        let n = check_data(model_task, data)?;
+        let class_indices = segmentation.map(|mode| check_segmentation(mode, data, n)).transpose()?;
         let folds = match &self.config.folds {
             Some(folds) => provided_folds(folds, n)?,
             None => folds_for(&self.config, data, n)?,
@@ -379,7 +407,7 @@ impl Sweeper {
         if refit.is_some_and(|rows| rows.is_empty() || rows.iter().any(|&row| row >= n)) {
             return Err(invalid("training index is empty or out of bounds"));
         }
-        let holdout = refit.zip(holdout_test);
+        let holdout = if segmentation.is_some() { None } else { refit.zip(holdout_test) };
         if holdout.is_some_and(|(train, test)| {
             let train: std::collections::HashSet<_> = train.iter().collect();
             test.iter().any(|row| *row >= n || train.contains(row))
@@ -395,7 +423,7 @@ impl Sweeper {
             }
         }
         let all_rows;
-        let refit = match refit {
+        let refit = match segmentation.map(|mode| mode.refit_rows.as_slice()).or(refit) {
             Some(rows) => rows,
             None => {
                 all_rows = (0..n).collect::<Vec<_>>();
@@ -410,7 +438,11 @@ impl Sweeper {
         .flatten()
         .min_by_key(|(limit, _)| *limit);
         let deadline = budget.map(|(limit, reason)| (clock(), limit, reason));
-        let metric = metric_name(&self.config);
+        let (metric, splits) = if segmentation.is_some() {
+            ("miou", "image_grouped")
+        } else {
+            (metric_name(&self.config)?, split_name(task))
+        };
         let mut ran = Vec::new();
         let mut trials = Vec::new();
         let token = scm_models::ops_cache_token(&self.ops).map_err(model)?;
@@ -473,15 +505,15 @@ impl Sweeper {
                 }
             }
             let seed = trial_seed(self.config.seed, if portable { index } else { ran.len() })?;
-            let mut run = run_trial(data, spec, (next_id, seed), &folds, (self.config.task, metric), &mut cache, holdout);
+            let mut run = run_trial(data, spec, (next_id, seed), &folds, (task, metric, class_indices.as_deref()), &mut cache, holdout);
             next_id += 1;
-            let mut trial = trial_result(&self.config, &run, trial_config, digest, seed)?;
+            let mut trial = trial_result(splits, &run, trial_config, digest, seed)?;
             if self.measure_objectives && trial.status == TrialStatus::Ok {
                 let measured = (|| {
                     let row = refit.first().copied().ok_or_else(|| invalid("head probe needs a training row"))?;
                     let features = fit_features(&self.ops, data, refit).map_err(Error::InvalidInput)?;
                     let head = fit_rows(spec, data, refit, features.as_ref(), seed)?;
-                    objectives::probe(&mut trial, &head, data, row, features.as_ref(), self.config.task)
+                    objectives::probe(&mut trial, &head, data, row, features.as_ref(), model_task)
                 })();
                 if let Err(error) = measured {
                     let message = format!("refit failed: {error}");
@@ -520,7 +552,7 @@ impl Sweeper {
             let features = fit_features(&self.ops, data, refit).map_err(Error::InvalidInput)?;
             let seed = trials[slot].seed;
             let best = fit_rows(&winner.spec, data, refit, features.as_ref(), seed)?;
-            let summary = summary(&self.config, data, n, &trials, &leaderboard[0].trial_id)?;
+            let summary = summary(&self.config, data, n, &trials, &leaderboard[0].trial_id, (metric, splits))?;
             (Some(summary), Some(best), features)
         } else {
             (None, None, None)
@@ -581,13 +613,17 @@ struct Ran {
 }
 
 fn expand(config: &SweepConfig, max_memory_mb: Option<u64>) -> Result<Vec<Spec>> {
+    expand_for_task(config, config.task, max_memory_mb)
+}
+
+fn expand_for_task(config: &SweepConfig, task: Task, max_memory_mb: Option<u64>) -> Result<Vec<Spec>> {
     if config.families.is_empty() {
         return Err(invalid("no families for the task"));
     }
     let max_bytes = max_memory_mb.map(|mb| usize::try_from(mb.saturating_mul(1 << 20)).unwrap_or(usize::MAX));
     let mut grid = Vec::new();
     for family in &config.families {
-        family.check_task(config.task)?;
+        family.check_task(task)?;
         match family {
             Family::AppBaselineSvc => grid.push(Spec::AppBaselineSvc),
             Family::Lightgbm {
@@ -627,7 +663,7 @@ fn expand(config: &SweepConfig, max_memory_mb: Option<u64>) -> Result<Vec<Spec>>
     Ok(grid)
 }
 
-fn check_data(config: &SweepConfig, data: &Dataset) -> Result<usize> {
+fn check_data(task: Task, data: &Dataset) -> Result<usize> {
     if data.width == 0 || data.x.is_empty() || data.x.len() % data.width != 0 {
         return Err(invalid("features must be non-empty row-major [n, width]"));
     }
@@ -635,10 +671,10 @@ fn check_data(config: &SweepConfig, data: &Dataset) -> Result<usize> {
         return Err(invalid("features must be finite"));
     }
     let n = data.x.len() / data.width;
-    if config.task.is_ranking() && data.labels.queries().is_none_or(|ids| ids.len() != n) {
+    if task.is_ranking() && data.labels.queries().is_none_or(|ids| ids.len() != n) {
         return Err(invalid("ranking task requires one query id per row"));
     }
-    match (&config.task, &data.labels) {
+    match (task, &data.labels) {
         (Task::Classification, Labels::Class { y, names }) => {
             if y.len() != n || names.len() < 2 || y.iter().any(|label| *label >= names.len()) {
                 return Err(invalid("classification labels must index the class list"));
@@ -653,6 +689,21 @@ fn check_data(config: &SweepConfig, data: &Dataset) -> Result<usize> {
         (_, Labels::Class { .. }) => return Err(invalid("regression needs numeric targets")),
     }
     Ok(n)
+}
+
+fn check_segmentation(mode: &SegmentationMode, data: &Dataset, n: usize) -> Result<Vec<i32>> {
+    let Labels::Class { names, .. } = &data.labels else {
+        return Err(invalid("segmentation needs class labels"));
+    };
+    let indices = &mode.class_indices;
+    if indices.len() != names.len() || indices.windows(2).any(|pair| pair[0] >= pair[1]) || indices.contains(&255) {
+        return Err(invalid("segmentation class indices must match the class list, be strictly ascending, and exclude 255"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    if mode.refit_rows.is_empty() || mode.refit_rows.iter().any(|&row| row >= n || !seen.insert(row)) {
+        return Err(invalid("segmentation refit rows must be nonempty, in bounds, and unique"));
+    }
+    indices.iter().map(|&index| i32::try_from(index).map_err(|_| invalid("segmentation class index exceeds i32"))).collect()
 }
 
 fn provided_folds(folds: &[(Vec<usize>, Vec<usize>)], n: usize) -> Result<Vec<(Vec<usize>, Vec<usize>)>> {
@@ -738,7 +789,7 @@ fn run_trial(
     spec: &Spec,
     (index, seed): (usize, u64),
     folds: &[(Vec<usize>, Vec<usize>)],
-    (task, metric): (Task, &str),
+    (task, metric, class_indices): (Task, &str, Option<&[i32]>),
     cache: &mut FeatureCache<'_>,
     holdout: Option<(&[usize], &[usize])>,
 ) -> Ran {
@@ -767,10 +818,12 @@ fn run_trial(
                 Err(err) => return failed(index, spec, err.to_string()),
             }
         } else {
-            let score_all = (task == Task::Classification && (cache.full_metrics || matches!(&head, Head::Rf(_))))
+            let scored = if let Some(indices) = class_indices {
+                score_segmentation(&head, data, val, features.as_ref(), indices)
+            } else if (task == Task::Classification && (cache.full_metrics || matches!(&head, Head::Rf(_))))
                 || matches!(&head, Head::Mlp(_) | Head::Gbdt(..))
-                || matches!(&head, Head::Svc(svc) if svc.prob_a.is_some());
-            let scored = if score_all {
+                || matches!(&head, Head::Svc(svc) if svc.prob_a.is_some())
+            {
                 score_holdout(&head, data, val, features.as_ref(), task)
             } else {
                 score_fold(&head, data, val, (task, metric), features.as_ref())
@@ -959,6 +1012,24 @@ fn class_sample(data: &Dataset, rows: &[usize], x: Vec<f64>, width: usize) -> Re
 
 fn model(err: scm_models::Error) -> Error {
     Error::Model(err.to_string())
+}
+
+fn score_segmentation(head: &Head, data: &Dataset, rows: &[usize], features: Option<&Pipeline>, class_indices: &[i32]) -> Result<BTreeMap<String, f64>> {
+    let Labels::Class { y, .. } = &data.labels else {
+        return Err(invalid("segmentation needs class labels"));
+    };
+    let (x, width) = transform_rows(data, rows, features)?;
+    let truth: Vec<_> = rows.iter().map(|&row| class_indices[y[row]]).collect();
+    let predictions = predict_head(head, &x, rows.len(), width)?
+        .into_iter()
+        .map(|id| {
+            class_indices
+                .get(id as usize)
+                .copied()
+                .ok_or_else(|| invalid(&format!("segmentation prediction {id} is out of bounds")))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    scm_eval::segmentation_metrics(&truth, &predictions, class_indices)
 }
 
 fn score_fold(head: &Head, data: &Dataset, rows: &[usize], (task, metric): (Task, &str), features: Option<&Pipeline>) -> Result<BTreeMap<String, f64>> {
@@ -1317,7 +1388,7 @@ fn trial_digest(config: &TrialConfig) -> Result<String> {
     scm_core::config_hash(&serde_json::to_value(config)?).map_err(|err| invalid(&err.to_string()))
 }
 
-fn trial_result(config: &SweepConfig, trial: &Ran, trial_config: TrialConfig, digest: String, seed: u64) -> Result<TrialResult> {
+fn trial_result(splits: &str, trial: &Ran, trial_config: TrialConfig, digest: String, seed: u64) -> Result<TrialResult> {
     let mut parsed = serde_json::json!({
         "schema_version": 1,
         "trial_id": trial_id(trial.index),
@@ -1325,7 +1396,7 @@ fn trial_result(config: &SweepConfig, trial: &Ran, trial_config: TrialConfig, di
         "config": trial_config,
         "config_hash": digest,
         "seed": seed,
-        "cv": CvInfo { splits: split_name(config.task).to_string(), version: None },
+        "cv": CvInfo { splits: splits.to_string(), version: None },
         "runtime": "rust",
     });
     if let Some(seconds) = trial.fit_seconds {
@@ -1362,10 +1433,10 @@ fn one_param(key: &str, value: serde_json::Value) -> HashMap<String, serde_json:
     HashMap::from([(key.to_string(), value)])
 }
 
-fn summary(config: &SweepConfig, data: &Dataset, n: usize, trials: &[TrialResult], best_id: &str) -> Result<SweepSummary> {
-    let metric = metric_name(config);
+fn summary(config: &SweepConfig, data: &Dataset, n: usize, trials: &[TrialResult], best_id: &str, (metric, splits): (&str, &str)) -> Result<SweepSummary> {
     let weight = metric_weight(metric);
     let task_type = config.task.name();
+    let target = if config.task == Task::Segmentation { "mask" } else { "label" };
     let classes = match &data.labels {
         Labels::Class { names, .. } => format!(",\"classes\":{}", serde_json::to_string(names)?),
         _ => String::new(),
@@ -1376,15 +1447,14 @@ fn summary(config: &SweepConfig, data: &Dataset, n: usize, trials: &[TrialResult
     let ok = trials.iter().filter(|trial| trial.status == TrialStatus::Ok).count();
     let failed = trials.iter().filter(|trial| trial.status == TrialStatus::Failed).count();
     let text = format!(
-        r#"{{"schema_version":1,"sweep_id":"sweep","started_at":"1970-01-01T00:00:00Z","finished_at":"1970-01-01T00:00:00Z","dataset":{{"name":"memory","version":"0","n_train":{n_train},"n_val":null,"split":null}},"task":{{"type":"{task_type}","target":"label"{classes},"query_column":null,"relevance_column":null,"left_column":null,"right_column":null,"primary_metric":"{metric}"}},"search":{{"backend":"grid","seed":{seed},"cv":{{"splits":"{splits}","version":null}},"budget":{{"max_trials":{max_trials},"max_minutes":{max_minutes}}}}},"objectives":{{"{metric}":{weight}}},"hardware":{{"profile":"local","executor":"local"}},"n_trials":{{"ok":{ok},"failed":{failed},"pruned":0}},"best_trial_id":"{best_id}","pareto_trial_ids":["{best_id}"],"trials_file":"trials.jsonl"}}"#,
+        r#"{{"schema_version":1,"sweep_id":"sweep","started_at":"1970-01-01T00:00:00Z","finished_at":"1970-01-01T00:00:00Z","dataset":{{"name":"memory","version":"0","n_train":{n_train},"n_val":null,"split":null}},"task":{{"type":"{task_type}","target":"{target}"{classes},"query_column":null,"relevance_column":null,"left_column":null,"right_column":null,"primary_metric":"{metric}"}},"search":{{"backend":"grid","seed":{seed},"cv":{{"splits":"{splits}","version":null}},"budget":{{"max_trials":{max_trials},"max_minutes":{max_minutes}}}}},"objectives":{{"{metric}":{weight}}},"hardware":{{"profile":"local","executor":"local"}},"n_trials":{{"ok":{ok},"failed":{failed},"pruned":0}},"best_trial_id":"{best_id}","pareto_trial_ids":["{best_id}"],"trials_file":"trials.jsonl"}}"#,
         seed = config.seed,
-        splits = split_name(config.task),
     );
     Ok(serde_json::from_str(&text)?)
 }
 
-fn metric_name(config: &SweepConfig) -> &'static str {
-    config.metric.unwrap_or_else(|| primary(config.task))
+fn metric_name(config: &SweepConfig) -> Result<&'static str> {
+    config.metric.map_or_else(|| primary(config.task), Ok)
 }
 
 fn split_name(task: Task) -> &'static str {
@@ -1630,7 +1700,7 @@ mod budget_tests {
             fitted: HashMap::new(),
         };
         for spec in [Spec::Mlp(4, 20, None), Spec::Lightgbm(4, 4, 1, None), Spec::Xgboost(4, 3, None)] {
-            let trial = run_trial(&data, &spec, (0, 0), &folds, (Task::Classification, "accuracy"), &mut cache, None);
+            let trial = run_trial(&data, &spec, (0, 0), &folds, (Task::Classification, "accuracy", None), &mut cache, None);
             let error = trial.error.unwrap();
             assert!(error.contains("single-class training fold"), "{error}");
             assert!(fit_rows(&spec, &data, &[0, 1, 2, 3], None, 0).is_ok());

@@ -82,7 +82,8 @@
             "relevance_scoring",
             "quality_scoring",
             "anomaly_detection",
-            "similarity"
+            "similarity",
+            "segmentation"
           ]
         },
         "target": {
@@ -109,6 +110,20 @@
         "primary_metric": {
           "type": "string",
           "description": "Must be a metric name from contracts/metrics.json"
+        },
+        "segmentation": {
+          "type": "object",
+          "required": ["class_map", "mask_format"],
+          "properties": {
+            "class_map": {
+              "type": "object",
+              "propertyNames": {"pattern": "^(0|[1-9][0-9]*)$"},
+              "additionalProperties": {"type": "string"}
+            },
+            "ignore_index": {"type": "integer", "minimum": 0, "maximum": 4294967295, "default": 255},
+            "mask_format": {"const": "png_indexed"}
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
