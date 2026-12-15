@@ -386,8 +386,7 @@ pub fn subsample_train(table: &PatchTable, train_rows: &[usize], seed: u64, fold
     selected
 }
 
-/// Largest SVC training row count whose kernel cache fits the 200 MiB cap in `scm_models`.
-pub const SVC_KERNEL_MAX_ROWS: usize = 7_240;
+pub use crate::SVC_KERNEL_MAX_ROWS;
 
 /// A pruned `svc` entry for the sweep log when SVC is left out of the candidates.
 fn svc_excluded_trial(rows: usize, index: usize) -> scm_core::TrialResult {
@@ -425,9 +424,7 @@ fn svc_excluded_trial(rows: usize, index: usize) -> scm_core::TrialResult {
         peak_rss_mb: None,
         fit_seconds: None,
         runtime: "rust".into(),
-        error: Some(format!(
-            "svc excluded: the refit uses {rows} patch rows, above the {SVC_KERNEL_MAX_ROWS} rows that fit the 200 MiB SVC kernel cache"
-        )),
+        error: Some(crate::svc_exclusion_reason(format_args!("the refit uses {rows} patch rows"))),
     };
     trial.config_hash = scm_core::config_hash(&serde_json::to_value(&trial.config).expect("trial config serializes")).unwrap_or_default();
     trial

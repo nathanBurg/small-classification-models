@@ -249,11 +249,48 @@ fn rejects_symlinked_head() {
 }
 
 #[test]
+fn run_and_sweep_directories_match_the_explicit_model_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run = tmp.path().join("run");
+    std::fs::create_dir_all(run.join("sweep")).unwrap();
+    std::fs::write(run.join("sweep/sweep.json"), "{}").unwrap();
+    let (fixture, inputs) = logreg_inputs("nested.npy");
+    let model = copy_model(&fixture, "nested");
+    std::fs::rename(model, run.join("model")).unwrap();
+
+    let predict = |model: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_scm"))
+            .current_dir(tmp.path())
+            .args(["--json", "predict", "--model", model, "--embeddings"])
+            .arg(&inputs)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    for name in ["model", "model-stub"] {
+        let direct = Path::new("run").join(name);
+        let expected = predict(direct.to_str().unwrap());
+        assert_eq!(expected["data"]["model_dir"], direct.to_str().unwrap());
+        assert_eq!(predict("run"), expected);
+        assert_eq!(predict("run/sweep"), expected);
+        if name == "model" {
+            std::fs::rename(run.join(name), run.join("model-stub")).unwrap();
+        }
+    }
+}
+
+#[test]
 fn existing_model_directory_without_manifest_is_invalid_input() {
     let dir = copy_model(&fixture("logreg"), "missing-manifest");
     std::fs::remove_file(dir.join("manifest.json")).unwrap();
     let (code, err, _) = fail(&dir, &logreg_inputs("missing-manifest.npy").1, &[]);
     check(code, &err, 5, "INVALID_INPUT", "missing manifest.json");
+    assert_eq!(err["message"], "missing manifest.json");
 }
 
 #[test]
@@ -269,7 +306,24 @@ fn rejects_missing_model() {
         "missing.npy",
     ]);
     check(code, &err, 4, "NOT_FOUND", "Model not found");
+    assert_eq!(
+        err["message"],
+        format!("Model not found: {}", dir.display())
+    );
+    assert_eq!(err["hint"], "Pass a directory that contains manifest.json");
     assert!(!stdout.contains("\"success\": true"));
+}
+
+#[test]
+fn rejects_a_file_as_the_model_directory() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let (code, err, _) = fail(file.path(), Path::new("missing.npy"), &[]);
+    check(code, &err, 5, "INVALID_INPUT", "Model is not a directory");
+    assert_eq!(
+        err["message"],
+        format!("Model is not a directory: {}", file.path().display())
+    );
+    assert_eq!(err["hint"], "Pass a directory that contains manifest.json");
 }
 
 #[cfg(unix)]

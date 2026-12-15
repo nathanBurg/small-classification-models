@@ -13,6 +13,7 @@
 
 ### Fixed
 - Hugging Face image encoders whose ONNX output names do not match the encoder schema are rejected at `scm encoders add` instead of being registered.
+- Classification sweeps prune SVC above the kernel-cache row limit instead of failing; `scm predict --model` accepts run and sweep directories.
 
 ### Security
 - Hub downloads send `HF_TOKEN` only to the original scheme and host; a cross-origin redirect drops the token, and URLs that embed the token are refused.

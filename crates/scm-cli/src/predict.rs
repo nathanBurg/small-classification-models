@@ -44,6 +44,16 @@ pub fn run(
             CliError::new("NOT_FOUND", message).with_hint(hint)
         });
     }
+    let nested = if model_dir
+        .join("manifest.json")
+        .symlink_metadata()
+        .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+    {
+        crate::evaluate::nested_model(model_dir)
+    } else {
+        None
+    };
+    let model_dir = nested.as_deref().unwrap_or(model_dir);
     let model = match recovered {
         Some(model) => model,
         None => Model::load_for_predict(model_dir).map_err(model_err)?,

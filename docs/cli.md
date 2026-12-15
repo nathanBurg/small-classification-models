@@ -66,11 +66,15 @@ that support detaching.
 scm --json predict --model DIR INPUT.csv INPUT.parquet
 ```
 
-Use `--model DIR` to specify the artifact. Rust reads CSV and
-flat Parquet for a fitted `tabular-passthrough` encoder.
-Prediction output is always JSON. Pass `--output FILE` to also write it to a
-new file. Pass `--embeddings FILE` for one matrix, or `--left FILE --right FILE`
-for a pair model. Matrices use NumPy `.npy` (f32 or f64) or safetensors.
+Use `--model DIR` with an artifact directory, a run containing `model/` or
+`model-stub/`, or its `sweep/` directory. Rust reads CSV and flat Parquet for
+a fitted `tabular-passthrough` encoder.
+Prediction output is always JSON. Classification rows contain `input`, `label`,
+and `probabilities` when the model supplies them. For classification with
+embedding matrices or cache entries, each row also includes a `scores` array.
+Pass `--output FILE` to also write the output to a new file. Pass
+`--embeddings FILE` for one matrix, or `--left FILE --right FILE` for a pair
+model. Matrices use NumPy `.npy` (f32 or f64) or safetensors.
 Help lists the global `--detach` flag, but prediction rejects it with exit 2.
 When the manifest stores a met `decision_threshold`, labels use that
 positive-class probability cut and the response still includes `probabilities`.
@@ -490,7 +494,9 @@ target is finite and at least one is fractional, and classification otherwise,
 including integer labels. The default and only preset, `app_baseline`, uses
 grid search. Classification tries `logreg`, `ridge`, `knn`, `prototype`, `rf`,
 `mlp`, `svc`, `lightgbm`, and `xgboost` in that order. The grids match Python,
-including the preset's SVC point (`C=10`, `probability=true`). SVC uses Platt
+including the preset's SVC point (`C=10`, `probability=true`). If any two classes
+together exceed 7,240 training rows in a fold, the sweep records SVC as `pruned`
+before fitting and logs the 200 MiB kernel-cache limit. SVC uses Platt
 scaling for probability metrics and exports calibrated probabilities for
 `scm predict`. Ridge and `linear_svc` classification heads export the same
 binary sigmoid or multiclass softmax of their decision scores. kNN probability

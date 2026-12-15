@@ -490,20 +490,24 @@ pub(crate) fn resolve(path: &Path) -> Result<PathBuf, CliError> {
     if path.join("manifest.json").is_file() {
         return canonical(&path);
     }
-    if let Some(found) = nested(&path) {
+    if let Some(found) = nested_model(&path) {
         return canonical(&found);
-    }
-    if path.join("sweep.json").is_file() {
-        if let Some(parent) = path.parent() {
-            if let Some(found) = nested(parent) {
-                return canonical(&found);
-            }
-        }
     }
     Err(
         CliError::new("NOT_FOUND", format!("Model not found: {}", path.display()))
             .with_hint(MODEL_HINT),
     )
+}
+
+/// Find an artifact under a run directory or beside a sweep directory.
+pub(crate) fn nested_model(path: &Path) -> Option<PathBuf> {
+    nested(path).or_else(|| {
+        if path.join("sweep.json").is_file() {
+            nested(path.parent()?)
+        } else {
+            None
+        }
+    })
 }
 
 fn nested(parent: &Path) -> Option<PathBuf> {

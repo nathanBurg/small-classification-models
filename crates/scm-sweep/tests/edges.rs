@@ -27,6 +27,41 @@ fn classify(families: Vec<Family>, max_trials: Option<u32>, time_budget: Option<
 }
 
 #[test]
+fn svc_is_pruned_only_above_the_fold_kernel_limit() {
+    use scm_core::{ModelFamily, TrialStatus};
+    let config = classify(vec![Family::AppBaselineSvc, Family::Prototype { metric: vec!["euclidean".into()] }], None, None);
+    let sweep = Sweeper::new(config);
+    let binary = |n| Dataset {
+        x: (0..n).map(|i| if i % 2 == 0 { -1.0 } else { 1.0 }).collect(),
+        width: 1,
+        labels: Labels::Class {
+            y: (0..n).map(|i| i % 2).collect(),
+            names: vec!["left".into(), "right".into()],
+        },
+    };
+    let small = sweep.fit(&binary(40)).unwrap();
+    assert_eq!(small.trials[0].status, TrialStatus::Ok);
+    assert_eq!(small.leaderboard[0].trial_id, small.trials[0].trial_id);
+    assert_eq!(small.leaderboard[0].fold_scores, [1.0, 1.0]);
+    assert_eq!(small.predict(&[-1.0, 1.0], 1).unwrap(), [0, 1]);
+
+    let large = sweep.fit(&binary(14_484)).unwrap();
+    let svc = &large.trials[0];
+    assert_eq!(svc.config.family, ModelFamily::Svc);
+    assert_eq!(svc.status, TrialStatus::Pruned);
+    assert_eq!(
+        svc.error.as_deref(),
+        Some("svc excluded: a training fold uses 7242 rows for one class pair, above the 7240 rows that fit the 200 MiB SVC kernel cache")
+    );
+    assert!(svc.cv_metrics.is_none());
+    assert_eq!(large.trials[1].status, TrialStatus::Ok);
+    assert_eq!(large.leaderboard.len(), 1);
+    assert_eq!(large.leaderboard[0].trial_id, large.trials[1].trial_id);
+    let counts = large.summary.unwrap().n_trials;
+    assert_eq!((counts.ok, counts.pruned, counts.failed), (1, 1, 0));
+}
+
+#[test]
 fn max_trials_stops_after_one() {
     let families = vec![Family::Logreg { c: vec![0.1, 1.0] }];
     let result = Sweeper::new(classify(families, Some(1), None)).fit(&class_data()).unwrap();

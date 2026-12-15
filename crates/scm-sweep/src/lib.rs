@@ -522,7 +522,7 @@ impl Sweeper {
                 })();
                 if let Err(error) = measured {
                     let message = format!("refit failed: {error}");
-                    run.error = Some(message.clone());
+                    run.error = Some((TrialStatus::Failed, message.clone()));
                     trial.status = TrialStatus::Failed;
                     trial.error = Some(message);
                 }
@@ -595,6 +595,32 @@ enum Spec {
 
 const APP_BASELINE_SVC_C: u32 = 10;
 
+/// Largest class-pair training set that fits the SVC trainer's 200 MiB f32 kernel cache.
+pub const SVC_KERNEL_MAX_ROWS: usize = 7_240;
+
+fn svc_exclusion_reason(usage: std::fmt::Arguments<'_>) -> String {
+    format!("svc excluded: {usage}, above the {SVC_KERNEL_MAX_ROWS} rows that fit the 200 MiB SVC kernel cache")
+}
+
+fn oversized_svc_pair<'a>(labels: &Labels, training_sets: impl Iterator<Item = &'a [usize]>) -> Option<usize> {
+    let Labels::Class { y, names } = labels else { return None };
+    training_sets
+        .filter(|rows| rows.len() > SVC_KERNEL_MAX_ROWS)
+        .map(|rows| {
+            if names.len() == 2 {
+                return rows.len();
+            }
+            let mut counts = vec![0; names.len()];
+            for &row in rows {
+                counts[y[row]] += 1;
+            }
+            counts.sort_unstable_by(|a, b| b.cmp(a));
+            counts[0] + counts[1]
+        })
+        .max()
+        .filter(|&pair| pair > SVC_KERNEL_MAX_ROWS)
+}
+
 /// Python `derive_trial_seed`: the first 32 bits of SHA-256 of `"{seed}:{index}"`.
 fn trial_seed(sweep_seed: u64, index: usize) -> Result<u64> {
     let digest = scm_core::content_hash_text(&format!("{sweep_seed}:{index}"));
@@ -612,7 +638,7 @@ struct Ran {
     utility: f64,
     folds: Vec<f64>,
     metrics: BTreeMap<String, Vec<f64>>,
-    error: Option<String>,
+    error: Option<(TrialStatus, String)>,
     holdout_metrics: Option<std::collections::BTreeMap<String, f64>>,
     fit_seconds: Option<f64>,
 }
@@ -802,6 +828,12 @@ fn run_trial(
     let mut holdout_metrics = None;
     let mut fit_seconds = 0.0;
     let splits = folds.iter().map(|(train, val)| (train.as_slice(), val.as_slice())).chain(holdout);
+    if task == Task::Classification && matches!(spec, Spec::Svc(..) | Spec::AppBaselineSvc) {
+        if let Some(rows) = oversized_svc_pair(&data.labels, splits.clone().map(|(train, _)| train)) {
+            let reason = svc_exclusion_reason(format_args!("a training fold uses {rows} rows for one class pair"));
+            return unranked(index, spec, TrialStatus::Pruned, reason);
+        }
+    }
     for (fold, (train, val)) in splits.enumerate() {
         let key = (cache.token.clone(), fold);
         let features = match cache.fitted.entry(key) {
@@ -864,6 +896,10 @@ fn run_trial(
 }
 
 fn failed(index: usize, spec: &Spec, error: String) -> Ran {
+    unranked(index, spec, TrialStatus::Failed, error)
+}
+
+fn unranked(index: usize, spec: &Spec, status: TrialStatus, error: String) -> Ran {
     Ran {
         index,
         spec: spec.clone(),
@@ -871,7 +907,7 @@ fn failed(index: usize, spec: &Spec, error: String) -> Ran {
         utility: f64::NEG_INFINITY,
         folds: Vec::new(),
         metrics: BTreeMap::new(),
-        error: Some(error),
+        error: Some((status, error)),
         holdout_metrics: None,
         fit_seconds: None,
     }
@@ -1467,7 +1503,7 @@ fn trial_result(splits: &str, trial: &Ran, trial_config: TrialConfig, digest: St
     let mut parsed = serde_json::json!({
         "schema_version": 1,
         "trial_id": trial_id(trial.index),
-        "status": if trial.error.is_some() { TrialStatus::Failed } else { TrialStatus::Ok },
+        "status": trial.error.as_ref().map_or(&TrialStatus::Ok, |(status, _)| status),
         "config": trial_config,
         "config_hash": digest,
         "seed": seed,
@@ -1477,7 +1513,7 @@ fn trial_result(splits: &str, trial: &Ran, trial_config: TrialConfig, digest: St
     if let Some(seconds) = trial.fit_seconds {
         parsed["fit_seconds"] = serde_json::json!(seconds);
     }
-    if let Some(error) = &trial.error {
+    if let Some((_, error)) = &trial.error {
         parsed["error"] = serde_json::Value::String(error.clone());
     } else {
         if let Some(metrics) = &trial.holdout_metrics {
@@ -1521,8 +1557,9 @@ fn summary(config: &SweepConfig, data: &Dataset, n: usize, trials: &[TrialResult
     let n_train = u32::try_from(n).map_err(|_| invalid("too many rows"))?;
     let ok = trials.iter().filter(|trial| trial.status == TrialStatus::Ok).count();
     let failed = trials.iter().filter(|trial| trial.status == TrialStatus::Failed).count();
+    let pruned = trials.iter().filter(|trial| trial.status == TrialStatus::Pruned).count();
     let text = format!(
-        r#"{{"schema_version":1,"sweep_id":"sweep","started_at":"1970-01-01T00:00:00Z","finished_at":"1970-01-01T00:00:00Z","dataset":{{"name":"memory","version":"0","n_train":{n_train},"n_val":null,"split":null}},"task":{{"type":"{task_type}","target":"{target}"{classes},"query_column":null,"relevance_column":null,"left_column":null,"right_column":null,"primary_metric":"{metric}"}},"search":{{"backend":"grid","seed":{seed},"cv":{{"splits":"{splits}","version":null}},"budget":{{"max_trials":{max_trials},"max_minutes":{max_minutes}}}}},"objectives":{{"{metric}":{weight}}},"hardware":{{"profile":"local","executor":"local"}},"n_trials":{{"ok":{ok},"failed":{failed},"pruned":0}},"best_trial_id":"{best_id}","pareto_trial_ids":["{best_id}"],"trials_file":"trials.jsonl"}}"#,
+        r#"{{"schema_version":1,"sweep_id":"sweep","started_at":"1970-01-01T00:00:00Z","finished_at":"1970-01-01T00:00:00Z","dataset":{{"name":"memory","version":"0","n_train":{n_train},"n_val":null,"split":null}},"task":{{"type":"{task_type}","target":"{target}"{classes},"query_column":null,"relevance_column":null,"left_column":null,"right_column":null,"primary_metric":"{metric}"}},"search":{{"backend":"grid","seed":{seed},"cv":{{"splits":"{splits}","version":null}},"budget":{{"max_trials":{max_trials},"max_minutes":{max_minutes}}}}},"objectives":{{"{metric}":{weight}}},"hardware":{{"profile":"local","executor":"local"}},"n_trials":{{"ok":{ok},"failed":{failed},"pruned":{pruned}}},"best_trial_id":"{best_id}","pareto_trial_ids":["{best_id}"],"trials_file":"trials.jsonl"}}"#,
         seed = config.seed,
     );
     Ok(serde_json::from_str(&text)?)
@@ -1724,6 +1761,19 @@ mod budget_tests {
     use super::*;
 
     #[test]
+    fn svc_kernel_limit_uses_the_largest_class_pair_across_folds() {
+        let labels = Labels::Class {
+            y: [vec![2; 3621], vec![0; 3620], vec![1; 3000]].concat(),
+            names: vec!["a".into(), "b".into(), "c".into()],
+        };
+        // The longer fold fits exactly. The shorter one has an extra row in class 2.
+        let fits: Vec<_> = (1..10_241).collect();
+        let oversized: Vec<_> = (0..7242).collect();
+        assert_eq!(oversized_svc_pair(&labels, [fits.as_slice()].into_iter()), None);
+        assert_eq!(oversized_svc_pair(&labels, [fits.as_slice(), &oversized].into_iter()), Some(7241));
+    }
+
+    #[test]
     fn rf_trial_uses_sweep_memory_cap() {
         let data = Dataset {
             x: vec![0., 1., 2., 3.],
@@ -1776,7 +1826,7 @@ mod budget_tests {
         };
         for spec in [Spec::Mlp(4, 20, None), Spec::Lightgbm(4, 4, 1, None), Spec::Xgboost(4, 3, None)] {
             let trial = run_trial(&data, &spec, (0, 0), &folds, (Task::Classification, "accuracy", None), &mut cache, None);
-            let error = trial.error.unwrap();
+            let (_, error) = trial.error.unwrap();
             assert!(error.contains("single-class training fold"), "{error}");
             assert!(fit_rows(&spec, &data, &[0, 1, 2, 3], None, 0).is_ok());
         }
