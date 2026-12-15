@@ -85,6 +85,63 @@ fn copy_image(source: &Path, dest: &Path, name: &str) -> String {
 }
 
 #[test]
+fn resolved_hf_vision_tower_embeds_the_whole_image() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    let fixtures = repo().join("crates/scm-encoders/tests/fixtures");
+    let digest = copy_image(&fixtures.join("image"), dir, "color.jpg");
+    dataset(dir, dir.to_str().unwrap(), [("a", &digest, "color.jpg")]);
+    let graph = "onnx/vision_model.onnx";
+    fs::create_dir(dir.join("onnx")).unwrap();
+    let bytes = fs::read(fixtures.join("tiny-image.onnx")).unwrap();
+    fs::write(dir.join(graph), &bytes).unwrap();
+    let spec = scm_encoders::entry_from_snapshot(&scm_encoders::Snapshot {
+        repo: "org/tiny",
+        revision: &"a".repeat(40),
+        license: "mit",
+        gated: false,
+        paths: &[
+            "config.json",
+            "preprocessor_config.json",
+            "tokenizer.json",
+            "model.onnx",
+            graph,
+        ]
+        .map(String::from),
+        configs: scm_encoders::StConfigs {
+            model: Some(r#"{"model_type":"siglip2","vision_config":{"hidden_size":3}}"#),
+            preprocessor: Some(
+                r#"{
+                "size":{"width":224,"height":224},"resample":2,
+                "image_mean":[0.1,0.2,0.3],"image_std":[0.25]
+            }"#,
+            ),
+            ..Default::default()
+        },
+        onnx_bytes: &bytes,
+        tokenizer_bytes: &[],
+    })
+    .unwrap();
+    let registry = dir.join("encoders.json");
+    assert!(scm_encoders::upsert_encoder(&registry, &spec).unwrap());
+    let result = run(dir, dir, &registry, &spec.name, 0);
+    assert_eq!(result["data"]["n_embedded"], 1);
+    let rows = cached(dir, &result["data"], &[&digest]);
+    // The tiny graph averages each channel. A short-edge resize would give the wrong width.
+    let Some(scm_core::PreprocessConfig::Image(config)) = spec.preprocess else {
+        panic!()
+    };
+    assert_eq!(config.interp.as_deref(), Some("bilinear"));
+    assert_eq!(config.mean.as_ref().unwrap(), &["0.1", "0.2", "0.3"]);
+    let raw = fs::read(dir.join("color.jpg")).unwrap();
+    let pixels = scm_encoders::image::preprocess_images_squash(&[&raw], &config, 224).unwrap();
+    for (i, actual) in rows[0].as_ref().unwrap().iter().enumerate() {
+        let expected = pixels.index_axis(ndarray::Axis(1), i).mean().unwrap();
+        assert!((actual - expected).abs() < 1e-4, "{actual} vs {expected}");
+    }
+}
+
+#[test]
 fn tiny_image_cache_hits_exclusions_and_item_errors() {
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path();

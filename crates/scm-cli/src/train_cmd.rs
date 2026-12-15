@@ -163,6 +163,7 @@ impl Train {
             max_memory: self.max_memory.as_deref(),
             feature_ops: None,
             objectives: None,
+            threshold_target: None,
         };
         scm_sweep::run_train(
             args,

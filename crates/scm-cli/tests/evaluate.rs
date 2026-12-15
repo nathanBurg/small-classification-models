@@ -153,7 +153,7 @@ fn evaluate_classification_scores_the_sweep_artifact() {
     assert_eq!(parse(&stdout)["error"]["code"], "NOT_IMPLEMENTED");
     assert_eq!(
         parse(&stdout)["error"]["message"],
-        "tabular encoders are not available in Rust yet; pass --cache with embeddings from Python scm embed"
+        "this model has no fitted tabular encoder; pass an embeddings directory with data.csv"
     );
     let (code, stdout, _) = run(&[
         "--json",

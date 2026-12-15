@@ -1,6 +1,6 @@
 //! Convert row-major patch predictions to original-resolution segmentation masks.
 
-use crate::{Error, error::invalid, linear};
+use crate::{Error, error::invalid, filters, linear};
 use scm_core::{EncoderSpec, Pooling};
 use serde_json::json;
 
@@ -79,6 +79,55 @@ fn bilinear(rows: &[Vec<f64>], stride: usize, (y0, y1, dy): (usize, usize, f64),
     }
 }
 
+/// A complete cached embedding grid mapped to the original image's pixel centers.
+pub struct PixelGrid {
+    rows: Vec<Vec<f64>>,
+    grid: (usize, usize),
+    size: (usize, usize),
+}
+
+impl PixelGrid {
+    /// Grid dimensions are (rows, columns), image dimensions are (width, height).
+    pub fn new(values: &[f32], grid: (usize, usize), size: (usize, usize)) -> Result<Self, Error> {
+        let count = grid
+            .0
+            .checked_mul(grid.1)
+            .filter(|&n| n > 0)
+            .ok_or_else(|| invalid("invalid patch grid"))?;
+        if values.is_empty() || values.len() % count != 0 || size.0 == 0 || size.1 == 0 {
+            return Err(invalid("invalid pixel grid dimensions"));
+        }
+        let rows = values
+            .chunks_exact(values.len() / count)
+            .map(|row| row.iter().copied().map(f64::from).collect())
+            .collect();
+        Ok(Self { rows, grid, size })
+    }
+
+    /// Append the filter channels followed by the bilinearly sampled patch channels.
+    pub fn append(&self, out: &mut Vec<f64>, pixel: usize, filters: &[f64]) {
+        let (w, h) = self.size;
+        let y = axis((pixel / w) as u32, h as u32, self.grid.0);
+        let x = axis((pixel % w) as u32, w as u32, self.grid.1);
+        out.extend_from_slice(filters);
+        let start = out.len();
+        out.resize(start + self.rows[0].len(), 0.0);
+        bilinear(&self.rows, self.grid.1, y, x, &mut out[start..]);
+    }
+
+    /// Stream full-resolution features in bounded batches for prediction and refit scoring.
+    pub fn batches<'a>(&'a self, bank: &'a [f64]) -> impl Iterator<Item = Vec<f64>> + 'a {
+        const BATCH: usize = 4096;
+        bank.chunks(BATCH * filters::WIDTH).enumerate().map(|(batch, chunk)| {
+            let mut rows = Vec::with_capacity(chunk.len() / filters::WIDTH * (filters::WIDTH + self.rows[0].len()));
+            for (i, filters) in chunk.chunks_exact(filters::WIDTH).enumerate() {
+                self.append(&mut rows, batch * BATCH + i, filters);
+            }
+            rows
+        })
+    }
+}
+
 fn mask(rows: &[Vec<f64>], (h, w): (usize, usize), (width, height): (u32, u32), indices: &[u32]) -> Result<Vec<u8>, Error> {
     if rows.is_empty()
         || h.checked_mul(w) != Some(rows.len())
@@ -105,6 +154,62 @@ fn mask(rows: &[Vec<f64>], (h, w): (usize, usize), (width, height): (u32, u32), 
         }
     }
     Ok(pixels)
+}
+
+/// Decode one 8-bit grayscale or indexed PNG mask. Palette entries stay as indices.
+#[rustfmt::skip]
+pub fn read_mask(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Error> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::IDENTITY);
+    let mut reader = decoder.read_info().map_err(|err| invalid(format!("invalid mask PNG: {err}")))?;
+    let (width, height, kind, depth) = { let info = reader.info(); (info.width, info.height, info.color_type, info.bit_depth) };
+    if depth != png::BitDepth::Eight || !matches!(kind, png::ColorType::Grayscale | png::ColorType::Indexed) {
+        return Err(invalid("mask must be an 8-bit grayscale or indexed PNG"));
+    }
+    let n = (width as usize).checked_mul(height as usize).ok_or_else(|| invalid("mask size overflow"))?;
+    let size = reader.output_buffer_size().ok_or_else(|| invalid("mask is too large"))?;
+    let mut buf = vec![0; size];
+    let frame = reader.next_frame(&mut buf).map_err(|err| invalid(format!("invalid mask PNG: {err}")))?;
+    if frame.width != width || frame.height != height || frame.buffer_size() != n {
+        return Err(invalid("mask PNG frame does not match its header"));
+    }
+    buf.truncate(n);
+    Ok((width, height, buf))
+}
+
+/// Class indices for each feature row, using the same probability argmax as patch masks.
+#[rustfmt::skip]
+pub fn predict_rows(model: &crate::Model, rows: &[f64], width: usize) -> Result<Vec<u8>, Error> {
+    if width == 0 || rows.is_empty() || rows.len() % width != 0 {
+        return Err(invalid("pixel features must be non-empty row-major rows"));
+    }
+    let view = ndarray::ArrayView2::from_shape((rows.len() / width, width), rows).map_err(|_| invalid("pixel feature shape"))?;
+    let batch = model.predict(view)?;
+    let probabilities = match batch.probabilities {
+        Some(probs) => probs,
+        None if model.manifest.head.family == "ridge" => linear::probs(&batch.scores, batch.scores[0].len() == 1),
+        None => return Err(invalid("segmentation head has no class probabilities")),
+    };
+    let indices = class_indices(&model.manifest)?;
+    if probabilities.iter().any(|row| row.len() != indices.len() || row.iter().any(|p| !p.is_finite())) {
+        return Err(invalid("segmentation probabilities do not match the class map"));
+    }
+    Ok(probabilities.into_iter().map(|row| indices[linear::argmax(&row)] as u8).collect())
+}
+
+#[rustfmt::skip]
+fn class_indices(manifest: &scm_core::ModelManifest) -> Result<Vec<u32>, Error> {
+    let indices = manifest.head.params.get("class_indices").ok_or_else(|| invalid("missing head.params.class_indices"))?;
+    let indices: Vec<u32> = serde_json::from_value(indices.clone()).map_err(|_| invalid("invalid head.params.class_indices"))?;
+    let classes = &manifest.task.segmentation.as_ref().ok_or_else(|| invalid("missing segmentation class map"))?.class_map;
+    if let Some(index) = indices.iter().chain(classes.keys()).find(|&&id| id > 255) {
+        return Err(invalid(format!("class index {index} exceeds 255 for an 8-bit mask")));
+    }
+    let names = linear::classes(&manifest.head.params)?;
+    if indices.len() != classes.len() || indices.iter().map(|i| classes.get(i)).ne(names.iter().map(Some)) {
+        return Err(invalid("head class indices do not match the segmentation class map"));
+    }
+    Ok(indices)
 }
 
 /// Encode row-major mask indices as a single-channel 8-bit PNG.
@@ -141,6 +246,20 @@ mod tests {
             bilinear(&rows, 2, axis(y, 4, 2), axis(x, 4, 2), &mut p);
             assert_eq!(p[0], expected);
         }
+    }
+
+    #[test]
+    fn combined_rows_preserve_filter_order_then_interpolate_each_channel() {
+        let grid = PixelGrid::new(&[0., 10., 4., 14., 8., 18., 12., 22.], (2, 2), (4, 4)).unwrap();
+        let bank: Vec<_> = (0..16 * filters::WIDTH).map(|i| i as f64).collect();
+        let rows = grid.batches(&bank).next().unwrap();
+        assert_eq!(rows.len(), 16 * 16);
+        for (row, filters) in rows.chunks_exact(16).zip(bank.chunks_exact(14)) {
+            assert_eq!(&row[..14], filters);
+        }
+        assert_eq!(&rows[14..16], &[0., 10.]);
+        assert_eq!(&rows[94..96], &[3., 13.]);
+        assert_eq!(&rows[254..], &[12., 22.]);
     }
 
     #[test]

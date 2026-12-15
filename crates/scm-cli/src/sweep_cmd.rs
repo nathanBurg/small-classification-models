@@ -13,6 +13,7 @@ pub fn run(
     right_embeddings: Option<&str>,
     split: Option<&str>,
     json_mode: bool,
+    pixel_features: Option<&str>,
 ) -> Result<serde_json::Value, CliError> {
     let source = Path::new(args.dataset);
     let spec = source
@@ -29,10 +30,21 @@ pub fn run(
                     "segmentation sweeps use the grid cache and image-grouped folds",
                 ));
             }
-            return crate::sweep_segmentation::run(args, spec, json_mode);
+            return crate::sweep_segmentation::run(
+                args,
+                spec,
+                json_mode,
+                pixel_features.unwrap_or("patch"),
+            );
         }
         other => other.map(|spec| spec.map(|s| s.task)),
     };
+    if pixel_features.is_some() {
+        return Err(CliError::new(
+            "INVALID_INPUT",
+            "--pixel-features is only valid for a segmentation dataset",
+        ));
+    }
     if args.task.trim() == "segmentation" {
         return Err(CliError::new(
             "INVALID_INPUT",

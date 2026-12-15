@@ -8,7 +8,7 @@ use serde_json::json;
 #[path = "embed_fusion.rs"]
 mod fusion;
 #[path = "embed_image.rs"]
-mod image;
+pub(crate) mod image;
 #[path = "embed_segmentation.rs"]
 mod segmentation;
 
@@ -18,9 +18,40 @@ pub struct Args<'a> {
     pub device: &'a str,
     pub cache: Option<&'a str>,
     pub batch_size: u32,
+    /// Intra-op threads for bulk text embedding. `None` uses the available CPU count.
+    pub threads: Option<u32>,
     pub model_dir: Option<&'a Path>,
     pub registry: Option<&'a Path>,
     pub json_mode: bool,
+}
+
+const THREADS_MSG: &str = "--threads must be an integer >= 1";
+
+/// Clap parser for `--threads`. Values below 1 are rejected.
+pub fn parse_threads(raw: &str) -> Result<u32, String> {
+    match raw.parse::<u32>() {
+        Ok(value) if value >= 1 => Ok(value),
+        _ => Err(THREADS_MSG.to_string()),
+    }
+}
+
+fn resolve_threads(flag: Option<u32>) -> Result<usize, CliError> {
+    match flag {
+        Some(value) if value >= 1 => Ok(value as usize),
+        Some(_) => Err(CliError::new("INVALID_INPUT", THREADS_MSG)),
+        None => Ok(std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(1)
+            .max(1)),
+    }
+}
+
+fn items_per_second(n_items: usize, elapsed: std::time::Duration) -> serde_json::Value {
+    let secs = elapsed.as_secs_f64();
+    if n_items == 0 || secs <= 0.0 {
+        return serde_json::Value::Null;
+    }
+    json!({ "items_per_second": n_items as f64 / secs })
 }
 
 struct Item {
@@ -34,6 +65,7 @@ pub fn run(args: Args<'_>) -> Result<serde_json::Value, CliError> {
 }
 
 fn run_with(args: Args<'_>, encode: fusion::Encode) -> Result<serde_json::Value, CliError> {
+    let threads = resolve_threads(args.threads)?;
     if !matches!(args.encoder, "tabular-passthrough" | "fusion") {
         require_ort()?;
     }
@@ -43,22 +75,19 @@ fn run_with(args: Args<'_>, encode: fusion::Encode) -> Result<serde_json::Value,
     if dataset.task.task_type == TaskType::Segmentation {
         return segmentation::run(&args, &dataset_dir, &dataset, device);
     }
-    let registry = registry_path(args.registry)?;
-    let specs = scm_encoders::load_registry(&registry).map_err(core_err)?;
-    let spec = scm_encoders::lookup_encoder(&specs, args.encoder)
-        .map_err(core_err)?
-        .clone();
+    let (spec, hf_model_dir) =
+        crate::encoders::resolve_embed_encoder(args.encoder, args.registry, args.model_dir)?;
+    let specs = if hf_model_dir.is_some() {
+        Vec::new()
+    } else {
+        crate::encoders::load_merged(args.registry)?
+    };
     match spec.modality {
         Modality::Tabular | Modality::Multimodal => {
+            let started = std::time::Instant::now();
             let report = fusion::run(&args, &dataset_dir, &dataset, spec, &specs, encode)?;
-            return finish(
-                &args,
-                &dataset_dir,
-                &dataset,
-                device,
-                report,
-                serde_json::Value::Null,
-            );
+            let rate = items_per_second(report.n_items, started.elapsed());
+            return finish(&args, &dataset_dir, &dataset, device, report, rate);
         }
         Modality::Audio => return Err(CliError::not_implemented("audio encoders")),
         _ => {}
@@ -77,11 +106,15 @@ fn run_with(args: Args<'_>, encode: fusion::Encode) -> Result<serde_json::Value,
     }
     let content_root = image.then(|| image::content_root(&dataset)).transpose()?;
     let items = read_items(&dataset_dir, &dataset.modalities[modality], modality)?;
-    let model_dir = model_dir(&args)?;
+    let model_dir = if let Some(dir) = hf_model_dir {
+        dir
+    } else {
+        model_dir(&args)?.to_path_buf()
+    };
     let job_id = format!("embed-{}", spec.name);
     crate::sweep_cmd::checkpoint()?;
     crate::progress::embed(args.json_mode, &job_id, 0, items.len(), "start")?;
-    let mut encoder = scm_encoders::load_encoder(&spec, model_dir).map_err(load_err)?;
+    let mut encoder = load_bulk_encoder(&spec, &model_dir, threads).map_err(load_err)?;
     let info = encoder_info(&spec);
     let fingerprint = spec
         .fingerprint()
@@ -104,6 +137,7 @@ fn run_with(args: Args<'_>, encode: fusion::Encode) -> Result<serde_json::Value,
     let batch_size = (args.batch_size as usize).max(1);
     let mut errors = Vec::new();
     let mut n_embedded = 0;
+    let started = std::time::Instant::now();
     if let Some(content_root) = content_root {
         for (index, chunk) in items.chunks(batch_size).enumerate() {
             crate::sweep_cmd::checkpoint()?;
@@ -123,6 +157,7 @@ fn run_with(args: Args<'_>, encode: fusion::Encode) -> Result<serde_json::Value,
         crate::sweep_cmd::checkpoint()?;
         n_embedded = store(&encode_pending(&mut encoder, &pending, batch_size)?)?;
     }
+    let rate = items_per_second(items.len(), started.elapsed());
     finish(
         &args,
         &dataset_dir,
@@ -137,8 +172,22 @@ fn run_with(args: Args<'_>, encode: fusion::Encode) -> Result<serde_json::Value,
             n_embedded,
             errors,
         },
-        serde_json::Value::Null,
+        rate,
     )
+}
+
+fn load_bulk_encoder(
+    spec: &EncoderSpec,
+    model_dir: &Path,
+    threads: usize,
+) -> Result<scm_encoders::LoadedEncoder, scm_core::Error> {
+    #[cfg(all(feature = "ort", not(windows)))]
+    if spec.modality == Modality::Text {
+        return scm_encoders::load_text_encoder(spec, model_dir, threads);
+    }
+    #[cfg(not(all(feature = "ort", not(windows))))]
+    let _ = threads;
+    scm_encoders::load_encoder(spec, model_dir)
 }
 
 struct Report {
@@ -424,6 +473,61 @@ fn cache_misses<'a>(
         .collect())
 }
 
+/// Order pending rows from shortest token length to longest. Ties keep input order.
+///
+/// ONNX text embedding uses this to form batches. Stub builds reach it from tests.
+#[cfg_attr(not(all(feature = "ort", not(windows))), allow(dead_code))]
+fn indexes_by_token_length(lengths: &[usize]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..lengths.len()).collect();
+    order.sort_by_key(|&index| (lengths[index], index));
+    order
+}
+
+#[cfg(all(feature = "ort", not(windows)))]
+fn encode_pending(
+    encoder: &mut scm_encoders::LoadedEncoder,
+    pending: &[&Item],
+    batch_size: usize,
+) -> Result<Vec<(String, Vec<f32>)>, CliError> {
+    if pending.is_empty() {
+        return Ok(Vec::new());
+    }
+    let batch_size = batch_size.max(1);
+    let texts: Vec<&str> = pending.iter().map(|item| item.cell.as_str()).collect();
+    let lengths = encoder.token_lengths(&texts).map_err(train)?;
+    if lengths.len() != pending.len() {
+        return Err(CliError::new(
+            "INTERNAL",
+            "tokenizer returned a different row count",
+        ));
+    }
+    let order = indexes_by_token_length(&lengths);
+    let mut rows = vec![Vec::new(); pending.len()];
+    for chunk in order.chunks(batch_size) {
+        let chunk_texts: Vec<&str> = chunk
+            .iter()
+            .map(|&index| pending[index].cell.as_str())
+            .collect();
+        crate::sweep_cmd::checkpoint()?;
+        let batch = encoder.embed_batch(&chunk_texts).map_err(train)?;
+        if batch.nrows() != chunk.len() {
+            return Err(CliError::new(
+                "INTERNAL",
+                "encoder returned a different row count",
+            ));
+        }
+        for (&index, row) in chunk.iter().zip(batch.rows()) {
+            rows[index] = row.to_vec();
+        }
+    }
+    Ok(pending
+        .iter()
+        .zip(rows)
+        .map(|(item, row)| (item.digest.clone(), row))
+        .collect())
+}
+
+#[cfg(not(all(feature = "ort", not(windows))))]
 fn encode_pending(
     encoder: &mut scm_encoders::LoadedEncoder,
     pending: &[&Item],
@@ -531,6 +635,25 @@ mod tests {
     fn utc_stamp_matches_known_days() {
         assert_eq!(format_utc(0), "1970-01-01T00:00:00Z");
         assert_eq!(format_utc(1_762_128_000), "2025-11-03T00:00:00Z");
+    }
+
+    #[test]
+    fn threads_parser_rejects_zero_and_blank() {
+        assert_eq!(parse_threads("1").unwrap(), 1);
+        assert_eq!(parse_threads("4").unwrap(), 4);
+        assert!(parse_threads("0").unwrap_err().contains(">="));
+        assert!(parse_threads("-1").is_err());
+        assert!(parse_threads("").is_err());
+        assert!(resolve_threads(Some(0)).is_err());
+        assert_eq!(resolve_threads(Some(4)).unwrap(), 4);
+        assert!(resolve_threads(None).unwrap() >= 1);
+    }
+
+    #[test]
+    fn length_order_groups_short_texts_and_keeps_ties() {
+        let lengths = [8, 2, 8, 40, 2];
+        assert_eq!(indexes_by_token_length(&lengths), vec![1, 4, 0, 2, 3]);
+        assert!(indexes_by_token_length(&[]).is_empty());
     }
 }
 

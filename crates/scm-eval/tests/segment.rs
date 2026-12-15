@@ -20,6 +20,24 @@ fn scores_patch_confusion_with_original_class_ids() {
 }
 
 #[test]
+fn boundary_f1_allows_a_two_pixel_shift() {
+    let classes = [1];
+    let mut truth = vec![0u8; 64];
+    truth[10] = 1;
+    truth[11] = 1;
+    let mut near = vec![0u8; 64];
+    near[18] = 1;
+    near[19] = 1;
+    let mut far = vec![0u8; 64];
+    far[42] = 1;
+    far[43] = 1;
+    assert_eq!(scm_eval::boundary_f1(&truth, &near, 8, &classes).unwrap(), 1.0);
+    assert_eq!(scm_eval::boundary_f1(&truth, &far, 8, &classes).unwrap(), 0.0);
+    assert_eq!(scm_eval::boundary_f1(&truth, &truth, 8, &classes).unwrap(), 1.0);
+    assert_eq!(scm_eval::BOUNDARY_TOLERANCE, 2);
+}
+
+#[test]
 fn rejects_invalid_patch_labels() {
     for (truth, pred) in [
         (&[][..], &[][..]),

@@ -1240,5 +1240,14 @@ fn import_and_inspect_segmentation_folder() {
             "{error}"
         );
     }
+    let mut bad = PNG.to_vec();
+    bad[0] ^= 1;
+    fs::write(src.join("images/a.png"), bad).unwrap();
+    let (code, stdout, stderr) = run(&["sweep", dest, "--pixel-features", "filters", "--json"]);
+    assert_ne!(code, 0, "{stdout}{stderr}");
+    assert!(
+        stdout.contains("content_sha256 does not match image bytes"),
+        "{stdout}{stderr}"
+    );
     fs::remove_dir_all(root).unwrap();
 }

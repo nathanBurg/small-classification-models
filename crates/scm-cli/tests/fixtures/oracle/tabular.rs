@@ -33,7 +33,7 @@ pub fn image_model(path: &Path) -> Value {
     fs::write(manifest, value.to_string()).unwrap();
     json!({
         "code": "NOT_IMPLEMENTED",
-        "message": "image encoders are not available in Rust yet; pass --cache with embeddings from Python scm embed",
+        "message": "raw image scoring is not implemented yet",
     })
 }
 

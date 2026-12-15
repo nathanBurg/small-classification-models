@@ -2,7 +2,7 @@
 
 use crate::{Dataset, Labels, Task};
 use scm_cache::EmbeddingCache;
-use scm_core::{DatasetSpec, Error, Result, content_hash_text, fingerprint, random::SplitMix64};
+use scm_core::{DatasetSpec, Error, PixelFeatures, Result, content_hash_text, fingerprint, random::SplitMix64};
 use scm_data::dataset::{read_excluded, read_items_table, read_spec};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -22,15 +22,19 @@ pub const MAX_PATCHES_PER_IMAGE: usize = 64;
 pub const MAX_TRAIN_PATCHES: usize = 200_000;
 
 /// Non-ignore patches in sidecar item order, then grid row-major order.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct PatchTable {
+    /// Determines the sampling cap and trial feature identity.
+    pub pixel_features: PixelFeatures,
     pub x: Vec<f64>,
     pub width: usize,
     pub y: Vec<usize>,
     pub class_indices: Vec<u32>,
     pub class_names: Vec<String>,
-    /// Sidecar item index for each patch.
+    /// Sidecar item index for each row.
     pub image: Vec<usize>,
+    /// Patch-grid offset (`image * grid_h * grid_w + patch`) for patch rows.
+    pub cell: Vec<usize>,
     pub item_ids: Vec<String>,
     pub share: Vec<f32>,
     pub grid: (usize, usize),
@@ -187,6 +191,13 @@ fn label_payload(path: &Path, shape: [usize; 2], metadata: &Value) -> Result<(Ve
 
 /// Load an S4 grid cache directory and validate its sidecar against the dataset.
 pub fn load_patch_table(grid_dir: &Path, dataset_dir: &Path) -> Result<PatchTable> {
+    Ok(load_grid_tables(grid_dir, dataset_dir, false)?.0)
+}
+
+/// Optionally retain complete image grids for pixel interpolation. Even patches
+/// with ignored majority labels can contribute to a neighboring pixel.
+pub fn load_grid_tables(grid_dir: &Path, dataset_dir: &Path, keep_grids: bool) -> Result<(PatchTable, Vec<Vec<f32>>)> {
+    let mut grids = Vec::new();
     let (dataset, relative) = dataset_version(dataset_dir)?;
     let classes = dataset
         .task
@@ -238,12 +249,14 @@ pub fn load_patch_table(grid_dir: &Path, dataset_dir: &Path) -> Result<PatchTabl
     let cache = EmbeddingCache::open(grid_dir.parent().unwrap_or(Path::new("")), id).map_err(|e| invalid(grid_dir, e))?;
     let (class_indices, class_names) = classes.into_iter().unzip();
     let mut table = PatchTable {
+        pixel_features: PixelFeatures::Patch,
         x: Vec::new(),
         width: grid.patch_dim,
         y: Vec::new(),
         class_indices,
         class_names,
         image: Vec::new(),
+        cell: Vec::new(),
         item_ids: Vec::new(),
         share: Vec::new(),
         grid: (grid_h, grid_w),
@@ -275,17 +288,28 @@ pub fn load_patch_table(grid_dir: &Path, dataset_dir: &Path) -> Result<PatchTabl
                 table.x.extend(features.iter().copied().map(f64::from));
                 table.y.push(dense);
                 table.image.push(image);
+                table.cell.push(offset);
                 table.share.push(f32::from_le_bytes(shares[offset * 4..][..4].try_into().unwrap()));
+            }
+            if keep_grids {
+                grids.push(row);
             }
         }
     }
-    Ok(table)
+    Ok((table, grids))
 }
 
 /// Make patch-row folds with balanced validation loads and disjoint images.
 pub fn grouped_folds(table: &PatchTable, n_splits: usize, seed: u64) -> Result<Vec<(Vec<usize>, Vec<usize>)>> {
+    folds_like(table, table, n_splits, seed)
+}
+
+fn folds_like(table: &PatchTable, groups: &PatchTable, n_splits: usize, seed: u64) -> Result<Vec<(Vec<usize>, Vec<usize>)>> {
+    if table.item_ids != groups.item_ids {
+        return Err(Error::InvalidInput("pixel and patch item ids differ".into()));
+    }
     let mut counts = BTreeMap::new();
-    for &image in &table.image {
+    for &image in &groups.image {
         *counts.entry(image).or_insert(0usize) += 1;
     }
     if n_splits < 2 || counts.len() < n_splits {
@@ -310,13 +334,13 @@ pub fn grouped_folds(table: &PatchTable, n_splits: usize, seed: u64) -> Result<V
         .collect())
 }
 
-fn round_robin(table: &PatchTable, rows: Vec<usize>, cap: usize, seed: &str) -> Vec<usize> {
+fn round_robin(labels: &[usize], rows: Vec<usize>, cap: usize, seed: &str) -> Vec<usize> {
     if rows.len() <= cap {
         return rows;
     }
     let mut classes = BTreeMap::<_, Vec<_>>::new();
     for row in rows {
-        classes.entry(table.y[row]).or_default().push(row);
+        classes.entry(labels[row]).or_default().push(row);
     }
     let hash = content_hash_text(seed);
     let mut rng = SplitMix64::new(u64::from_str_radix(&hash[..16], 16).unwrap());
@@ -348,11 +372,16 @@ pub fn subsample_train(table: &PatchTable, train_rows: &[usize], seed: u64, fold
     for &row in train_rows {
         images.entry(table.image[row]).or_default().push(row);
     }
+    let cap = if table.pixel_features != PixelFeatures::Patch {
+        MAX_PIXELS_PER_IMAGE
+    } else {
+        MAX_PATCHES_PER_IMAGE
+    };
     let selected = images
         .into_iter()
-        .flat_map(|(image, rows)| round_robin(table, rows, MAX_PATCHES_PER_IMAGE, &format!("{seed}:{fold}:{}", table.item_ids[image])))
+        .flat_map(|(image, rows)| round_robin(&table.y, rows, cap, &format!("{seed}:{fold}:{}", table.item_ids[image])))
         .collect();
-    let mut selected = round_robin(table, selected, MAX_TRAIN_PATCHES, &format!("{seed}:{fold}"));
+    let mut selected = round_robin(&table.y, selected, MAX_TRAIN_PATCHES, &format!("{seed}:{fold}"));
     selected.sort_unstable();
     selected
 }
@@ -404,8 +433,110 @@ fn svc_excluded_trial(rows: usize, index: usize) -> scm_core::TrialResult {
     trial
 }
 
+pub const MAX_PIXELS_PER_IMAGE: usize = 4_096;
+pub const MAX_TRAIN_PIXELS: usize = 20_000;
+
+pub struct PixelSource<'a> {
+    pub id: &'a str,
+    pub gray: &'a [f64],
+    pub mask: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+}
+
+#[rustfmt::skip]
+pub fn pixel_table(images: &[PixelSource<'_>], class_indices: Vec<u32>, class_names: Vec<String>, seed: u64) -> Result<PatchTable> {
+    let width = scm_models::filters::WIDTH;
+    let mut kept: Vec<([f64; scm_models::filters::WIDTH], usize, usize, usize)> = Vec::new();
+    let mut item_ids = Vec::new();
+    for (image_i, image) in images.iter().enumerate() {
+        let n = image.width.checked_mul(image.height).filter(|n| *n > 0 && image.gray.len() == *n && image.mask.len() == *n).ok_or_else(|| Error::InvalidInput(format!("item {} image and mask sizes differ", image.id)))?;
+        let feats = scm_models::filters::bank(image.gray, image.width, image.height).map_err(|err| Error::InvalidInput(err.to_string()))?;
+        let mut local = Vec::new();
+        for pix in 0..n {
+            if image.mask[pix] == IGNORE {
+                continue;
+            }
+            let dense = class_indices.binary_search(&u32::from(image.mask[pix])).map_err(|_| Error::InvalidInput(format!("unknown label {} for item {}", image.mask[pix], image.id)))?;
+            let mut row = [0.0; scm_models::filters::WIDTH];
+            row.copy_from_slice(&feats[pix * width..][..width]);
+            local.push((row, dense, pix));
+        }
+        let labels: Vec<_> = local.iter().map(|row| row.1).collect();
+        let order = round_robin(&labels, (0..labels.len()).collect(), MAX_PIXELS_PER_IMAGE, &format!("{seed}:filters:{}", image.id));
+        item_ids.push(image.id.to_string());
+        for index in order {
+            let (row, dense, pix) = local[index];
+            kept.push((row, dense, image_i, pix));
+        }
+    }
+    if kept.is_empty() {
+        return Err(Error::InvalidInput("filters training found no labeled pixels".into()));
+    }
+    let labels: Vec<_> = kept.iter().map(|row| row.1).collect();
+    let order = round_robin(&labels, (0..labels.len()).collect(), MAX_TRAIN_PIXELS, &format!("{seed}:filters"));
+    let mut selected: Vec<_> = order.into_iter().map(|index| kept[index]).collect();
+    selected.sort_by_key(|row| (row.2, row.3));
+    let mut table = PatchTable {
+        pixel_features: PixelFeatures::Filters,
+        x: Vec::with_capacity(selected.len() * width),
+        width,
+        y: Vec::with_capacity(selected.len()),
+        class_indices,
+        class_names,
+        image: Vec::with_capacity(selected.len()),
+        cell: Vec::with_capacity(selected.len()),
+        item_ids,
+        share: vec![1.0; selected.len()],
+        grid: (1, 1),
+        patch_size: 1,
+        patch_dim: width,
+        fingerprint: scm_models::filters::fingerprint(),
+        encoder: scm_models::filters::ENCODER.into(),
+    };
+    for (row, dense, image, pix) in selected {
+        table.x.extend(row);
+        table.y.push(dense);
+        table.image.push(image);
+        table.cell.push(pix);
+    }
+    Ok(table)
+}
+
+pub fn refit_boundary_f1(table: &PatchTable, dense_pred: &[i32]) -> Result<f64> {
+    if dense_pred.len() != table.y.len() || table.cell.len() != table.y.len() || table.item_ids.is_empty() {
+        return Err(Error::InvalidInput("boundary score rows do not match the patch table".into()));
+    }
+    let (h, w) = table.grid;
+    let patches = h.checked_mul(w).ok_or_else(|| Error::InvalidInput("grid size overflow".into()))?;
+    let mut truth = vec![255u8; table.item_ids.len() * patches];
+    let mut pred = vec![255u8; truth.len()];
+    for (row, &cell) in table.cell.iter().enumerate() {
+        let actual = *table.class_indices.get(table.y[row]).ok_or_else(|| Error::InvalidInput("label index out of range".into()))?;
+        let id = usize::try_from(dense_pred[row]).map_err(|_| Error::InvalidInput("negative class id".into()))?;
+        let guessed = *table.class_indices.get(id).ok_or_else(|| Error::InvalidInput("prediction index out of range".into()))?;
+        if cell >= truth.len() || actual > 255 || guessed > 255 {
+            return Err(Error::InvalidInput("patch cell is outside the grid".into()));
+        }
+        truth[cell] = actual as u8;
+        pred[cell] = guessed as u8;
+    }
+    let classes: Vec<_> = table.class_indices.iter().map(|&id| id as i32).collect();
+    let mut sum = 0.0;
+    for image in 0..table.item_ids.len() {
+        let start = image * patches;
+        sum += scm_eval::boundary_f1(&truth[start..start + patches], &pred[start..start + patches], w, &classes)?;
+    }
+    Ok(sum / table.item_ids.len() as f64)
+}
+
 /// Fit an image-grouped patch sweep with the classification app_baseline grid.
 pub fn fit(args: &crate::SweepArgs<'_>, table: &PatchTable) -> std::result::Result<(crate::SweepResult, Option<scm_models::Pipeline>), scm_core::CliError> {
+    fit_grouped(args, table, table)
+}
+
+/// Fit a candidate on the same held-out images as the reference table.
+pub fn fit_grouped(args: &crate::SweepArgs<'_>, table: &PatchTable, groups: &PatchTable) -> std::result::Result<(crate::SweepResult, Option<scm_models::Pipeline>), scm_core::CliError> {
     use crate::{Family, FitOutcome, SweepConfig, Sweeper, tabular::lift};
     use scm_core::{CliError, TrialLimits};
     use std::time::{Duration, Instant};
@@ -449,7 +580,7 @@ pub fn fit(args: &crate::SweepArgs<'_>, table: &PatchTable) -> std::result::Resu
         return Err(invalid("feature op 'pair_abs_diff_product_cosine' is reserved".into()));
     }
     let n_splits = args.folds as usize;
-    let folds = grouped_folds(table, n_splits, args.seed).map_err(lift)?;
+    let folds = folds_like(table, groups, n_splits, args.seed).map_err(lift)?;
     let refit_rows = subsample_train(table, &(0..table.y.len()).collect::<Vec<_>>(), args.seed, n_splits);
     let n_train = u32::try_from(refit_rows.len()).map_err(|_| invalid("too many training patches".into()))?;
     // SVC keeps a rows x rows f32 kernel cache capped at 200 MiB (about 7,240 rows). CV folds
@@ -473,11 +604,15 @@ pub fn fit(args: &crate::SweepArgs<'_>, table: &PatchTable) -> std::result::Resu
         max_minutes,
         seed: args.seed,
         folds: Some(folds),
-        metric: Some("miou"),
+        metric: Some(metric(args)?),
     })
     .with_feature_ops(ops)
     .with_segmentation(table.class_indices.clone(), refit_rows);
-    sweeper.preset_encoder = Some(table.encoder.clone());
+    sweeper.preset_encoder = Some(if table.pixel_features == PixelFeatures::FiltersDinov2 {
+        "filters+dinov2".into()
+    } else {
+        table.encoder.clone()
+    });
     sweeper.max_memory_mb = max_memory_mb;
 
     let _memory_limit = crate::resources::MemoryLimit::apply(max_memory_mb)?;
@@ -509,5 +644,19 @@ pub fn fit(args: &crate::SweepArgs<'_>, table: &PatchTable) -> std::result::Resu
             Ok((*result, features))
         }
         FitOutcome::Cancelled => Err(CliError::new("INTERRUPTED", "cancelled")),
+    }
+}
+
+/// All segmentation metrics available on every held-out fold.
+pub fn metric(args: &crate::SweepArgs<'_>) -> std::result::Result<&'static str, scm_core::CliError> {
+    match &args.objectives {
+        None => Ok("miou"),
+        Some(crate::ObjectiveSpec::Preset(name)) if name == "miou" => Ok("miou"),
+        Some(crate::ObjectiveSpec::Preset(name)) if name == "pixel_accuracy" => Ok("pixel_accuracy"),
+        Some(crate::ObjectiveSpec::Preset(name)) if name == "mean_class_accuracy" => Ok("mean_class_accuracy"),
+        _ => Err(scm_core::CliError::new(
+            "INVALID_INPUT",
+            "segmentation requires --optimize-for miou, pixel_accuracy or mean_class_accuracy",
+        )),
     }
 }

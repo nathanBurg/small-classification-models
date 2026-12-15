@@ -1,7 +1,7 @@
 //! The score and probability max-abs tolerance is 1e-5. Classification labels are exact.
 
 use ndarray::Array2;
-use scm_models::{Error, Model};
+use scm_models::{Error, Model, Trainer};
 use serde_json::Value;
 use sha2::Digest;
 use std::path::{Path, PathBuf};
@@ -98,6 +98,71 @@ fn svc_platt_probabilities_match_within_1e_9() {
     let proba = max_rows(got.probabilities.as_ref().unwrap(), &exp["probabilities"]);
     println!("svc_proba platt max_abs={proba:.3e}");
     assert!(proba <= 1e-9, "{proba}");
+}
+
+#[test]
+fn ridge_and_linear_svc_probabilities_match_logreg_mapping() {
+    for name in ["ridge", "linear_svc"] {
+        let dir = dirs().into_iter().find(|path| path.ends_with(name)).unwrap();
+        let exp = read_json(&dir.join("expected.json"));
+        let got = Model::load(&dir).unwrap().predict(matrix(&exp["inputs"]).view()).unwrap();
+        let want = scm_models::probs(&got.scores, got.scores[0].len() == 1);
+        assert_eq!(got.probabilities.as_ref(), Some(&want), "{name}");
+    }
+    let sample = scm_models::Sample {
+        x: vec![-2.0, 0.0, -1.0, 0.1, 1.0, -0.2, 2.0, 0.3],
+        y: vec![0, 0, 1, 1],
+        width: 2,
+        classes: vec!["a".into(), "b".into()],
+        val_x: Vec::new(),
+        val_y: Vec::new(),
+    };
+    let stamp = scm_models::ArtifactStamp {
+        created_at: "2026-01-15T12:00:00Z".into(),
+        fingerprint: "ab".repeat(32),
+        dataset: "synthetic".into(),
+        version: format!("sha256:{}", "cd".repeat(32)),
+    };
+    let x = Array2::from_shape_vec((4, 2), sample.x.clone()).unwrap();
+    let heads = [
+        ("binary-ridge", scm_models::RidgeTrainer::default().fit(&sample, 0).unwrap()),
+        (
+            "binary-linear-svc",
+            scm_models::LinearSvcTrainer::default().fit(&sample, 0).unwrap(),
+        ),
+    ];
+    for (name, head) in heads {
+        let dir = scratch(name);
+        scm_models::write_artifact(&dir, &head, &stamp).unwrap();
+        let got = Model::load(&dir).unwrap().predict(x.view()).unwrap();
+        assert_eq!(got.scores[0].len(), 1, "{name}");
+        let probabilities = got.probabilities.unwrap();
+        // Hand logistic, not `probs`: softmax of one margin is [1] and must not match.
+        for (scores, row) in got.scores.iter().zip(&probabilities) {
+            let positive = 1.0 / (1.0 + (-scores[0]).exp());
+            assert!((row[1] - positive).abs() < 1e-12 && (row[1] - 1.0).abs() > 0.05, "{name}");
+        }
+    }
+    let dir = dirs().into_iter().find(|path| path.ends_with("ridge")).unwrap();
+    let exp = read_json(&dir.join("expected.json"));
+    let got = Model::load(&dir).unwrap().predict(matrix(&exp["inputs"]).view()).unwrap();
+    assert!(got.scores[0].len() > 1, "multiclass ridge");
+    for (scores, row) in got.scores.iter().zip(got.probabilities.unwrap()) {
+        let max = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let weights: Vec<_> = scores.iter().map(|value| (value - max).exp()).collect();
+        let total: f64 = weights.iter().sum();
+        let softmax: Vec<_> = weights.iter().map(|weight| weight / total).collect();
+        let sigmoid: Vec<_> = scores.iter().map(|value| 1.0 / (1.0 + (-value).exp())).collect();
+        for (got, want) in row.iter().zip(&softmax) {
+            assert!((got - want).abs() < 1e-12);
+        }
+        let gap = sigmoid
+            .iter()
+            .zip(&softmax)
+            .map(|(left, right)| (left - right).abs())
+            .fold(0.0, f64::max);
+        assert!(gap > 0.05, "per-class sigmoid must not match softmax");
+    }
 }
 
 #[test]

@@ -351,7 +351,7 @@ fn invalid_objectives_report_the_expected_error() {
     .unwrap();
     for (index, (spec, exit, message)) in [
         ("", 5, "optimize_for preset must be non-empty"),
-        ("bogus", 5, "unknown objective preset 'bogus'; expected one of accuracy, latency, size, resources, balanced"),
+        ("bogus", 5, "unknown objective preset 'bogus'; expected one of accuracy, latency, size, resources, balanced, log_loss, roc_auc, ece"),
         (r#"{"":1}"#, 5, "optimize_for names must be non-empty strings"),
         (r#"{"rmse":true}"#, 5, "optimize_for weights must be numbers"),
         (r#"{"rmse":0}"#, 5, "objectives must name at least one non-zero weight"),
@@ -378,6 +378,80 @@ fn invalid_objectives_report_the_expected_error() {
     );
     // A failure after the trials ran discards the staged run.
     assert!(!root.join("bad-6").exists());
+}
+
+#[test]
+fn log_loss_preset_ranks_probability_heads_and_default_stays_accuracy() {
+    let scratch = Scratch::new();
+    let root = &scratch.0;
+    fs::write(
+        root.join("data.csv"),
+        "x,label\n-2,a\n-1.5,a\n-1,a\n-0.5,a\n0.5,b\n1,b\n1.5,b\n2,b\n",
+    )
+    .unwrap();
+    let (code, loss) = sweep(
+        root,
+        "loss",
+        "log_loss",
+        &["--max-trials", "4", "--task", "classification"],
+    );
+    assert_eq!(code, 0, "{loss}");
+    let data = &loss["data"];
+    assert_eq!(data["objectives"], json!({"log_loss": -1.0}));
+    let rows = data["rows"].as_array().unwrap();
+    let mut ranked = Vec::new();
+    for family in ["ridge", "knn", "prototype"] {
+        let row = rows
+            .iter()
+            .find(|row| row["family"] == family)
+            .unwrap_or_else(|| panic!("missing {family} in {rows:?}"));
+        let value = row["log_loss"].as_f64().expect("log_loss");
+        let rank = row["rank"].as_u64().expect("rank");
+        assert!(value.is_finite() && rank >= 1, "{family}");
+        ranked.push((rank, value));
+    }
+    ranked.sort_by_key(|(rank, _)| *rank);
+    for pair in ranked.windows(2) {
+        assert!(pair[0].1 <= pair[1].1, "{ranked:?}");
+    }
+    let best = rows
+        .iter()
+        .find(|row| row["trial_id"] == data["best_trial_id"])
+        .unwrap();
+    let best_loss = best["log_loss"].as_f64().unwrap();
+    assert!(
+        rows.iter()
+            .filter_map(|row| row["log_loss"].as_f64())
+            .all(|value| best_loss <= value)
+    );
+
+    for (preset, weight) in [("roc_auc", 1.0), ("ece", -1.0)] {
+        let (code, value) = sweep(
+            root,
+            preset,
+            preset,
+            &["--max-trials", "1", "--task", "classification"],
+        );
+        assert_eq!(code, 0, "{value}");
+        assert_eq!(value["data"]["objectives"][preset], json!(weight));
+    }
+
+    let out = root.join("plain");
+    let (code, plain) = cli(&[
+        "sweep",
+        root.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--folds",
+        "2",
+        "--max-trials",
+        "1",
+        "--task",
+        "classification",
+    ]);
+    assert_eq!(code, 0, "{plain}");
+    assert_eq!(plain["data"]["objectives"], json!({"accuracy": 1.0}));
+    assert_eq!(plain["data"]["primary_metric"], "accuracy");
 }
 
 #[test]
@@ -1036,12 +1110,29 @@ mod baseline_zoo {
             let mut rerank = args.to_vec();
             rerank.extend(["--optimize-for", r#"{"log_loss":-1}"#]);
             let board = run(root, &rerank, 0);
+            let ranked = board["data"]["rows"].as_array().unwrap();
+            // kNN vote fractions make log loss finite, and this set is separable.
+            assert_eq!(ranked[0]["family"], "knn");
+            let knn_loss = ranked[0]["log_loss"].as_f64().unwrap();
+            let svc_row = ranked.iter().find(|row| row["family"] == "svc").unwrap();
+            assert!(svc_row["rank"].as_u64().unwrap() > 1);
+            assert!(svc_row["log_loss"].as_f64().unwrap() > knn_loss);
+
+            // Size keeps the calibrated SVC as the written model for the Platt check.
+            let svc_out = format!("{}-svc", args[3]);
+            let mut export = args.to_vec();
+            export[3] = &svc_out;
+            export.extend([
+                "--optimize-for",
+                r#"{"log_loss":-1,"ece":-1,"head_bytes":-1}"#,
+            ]);
+            let board = run(root, &export, 0);
             assert_eq!(board["data"]["rows"][0]["family"], expected["family"]);
             assert_eq!(
-                manifest(root, args[3])["head"]["kernel_svm_tensors"]["prob_a"],
+                manifest(root, &svc_out)["head"]["kernel_svm_tensors"]["prob_a"],
                 expected["prob_a"],
             );
-            let rows = predict(root, args[3], name);
+            let rows = predict(root, &svc_out, name);
             assert_eq!(rows.len(), case["row_count"].as_u64().unwrap() as usize);
             let labels: Vec<_> = rows
                 .iter()
@@ -1057,7 +1148,12 @@ mod baseline_zoo {
                 .collect();
             assert_eq!(json!(labels), expected["labels"]);
             write_inputs(root, "interval", &case["interval"]);
-            ("interval", r#"{"log_loss":-1}"#, "5")
+            // The same size term keeps the forest ahead of a perfect kNN tie.
+            (
+                "interval",
+                r#"{"log_loss":-1,"ece":-1,"head_bytes":-1}"#,
+                "5",
+            )
         };
 
         let expected = &case["forest"];

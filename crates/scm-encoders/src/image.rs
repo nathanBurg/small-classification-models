@@ -365,6 +365,14 @@ pub fn preprocess_images(
     images: &[&[u8]],
     preprocess: &ImagePreprocess,
 ) -> Result<Array4<f32>, Error> {
+    preprocess_batch(images, preprocess, false)
+}
+
+pub(crate) fn preprocess_batch(
+    images: &[&[u8]],
+    preprocess: &ImagePreprocess,
+    square: bool,
+) -> Result<Array4<f32>, Error> {
     let mut data = Vec::new();
     let mut shape = None;
     for &bytes in images {
@@ -372,7 +380,9 @@ pub fn preprocess_images(
         if let Some(resize) = &preprocess.resize {
             let shortest = parse_size(resize, "resize")?;
             let scale_long = |long, short| (shortest as f64 * long as f64 / short as f64) as usize;
-            let (width, height) = if rgb.width <= rgb.height {
+            let (width, height) = if square {
+                (shortest, shortest)
+            } else if rgb.width <= rgb.height {
                 (shortest, scale_long(rgb.height, rgb.width))
             } else {
                 (scale_long(rgb.width, rgb.height), shortest)

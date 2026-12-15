@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 use scm_core::{EncoderSpec, Error, Modality, PreprocessConfig};
-use scm_encoders::{encoder_info, load_encoder, load_registry, lookup_encoder};
+use scm_encoders::{encoder_info, load_encoder, load_registry, load_text_encoder, lookup_encoder};
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
@@ -113,6 +113,42 @@ fn mean_and_cls_match_the_python_fixture() {
         encoder.embed_images(&[]).unwrap_err().to_string(),
         "Invalid input: embed_images requires an image encoder"
     );
+}
+
+#[test]
+fn token_lengths_ignore_batch_padding_and_keep_order() {
+    let mut encoder = load_encoder(&text_spec("tiny", "mean"), &fixtures()).unwrap();
+    let lengths = encoder
+        .token_lengths(&["hi", "hello world hello hello"])
+        .unwrap();
+    assert!(lengths[0] < lengths[1], "{lengths:?}");
+    assert_eq!(
+        encoder
+            .token_lengths(&["hello world hello hello", "hi"])
+            .unwrap(),
+        vec![lengths[1], lengths[0]]
+    );
+    assert!(encoder.token_lengths(&[] as &[&str]).unwrap().is_empty());
+    close(
+        &encoder.embed_batch(&["hello world", "hello"]).unwrap(),
+        &expected().0,
+    );
+}
+
+#[test]
+fn intra_thread_counts_match_within_tolerance() {
+    let spec = text_spec("tiny", "mean");
+    let texts = ["hello world", "hi", "hello world hello hello"];
+    let mut one = load_text_encoder(&spec, &fixtures(), 1).unwrap();
+    let mut four = load_text_encoder(&spec, &fixtures(), 4).unwrap();
+    let left = one.embed_batch(&texts).unwrap();
+    let right = four.embed_batch(&texts).unwrap();
+    assert_eq!(left.dim(), right.dim());
+    for (row, other) in left.rows().into_iter().zip(right.rows()) {
+        for (a, b) in row.iter().zip(other) {
+            assert!((a - b).abs() <= 1e-4, "{a} vs {b}");
+        }
+    }
 }
 
 #[test]

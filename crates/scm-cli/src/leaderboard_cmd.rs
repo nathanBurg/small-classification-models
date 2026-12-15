@@ -259,10 +259,10 @@ pub(crate) fn rank(
             item.score += weight * norm;
         }
     }
-    let by_miou = summary.task.task_type == TaskType::Segmentation
-        && matches!(weights, [(axis, weight)] if axis == "miou" && *weight > 0.0);
+    let by_segmentation_metric = summary.task.task_type == TaskType::Segmentation
+        && matches!(weights, [(axis, weight)] if axis == &primary && *weight > 0.0);
     eligible.sort_by(|a, b| {
-        if by_miou {
+        if by_segmentation_metric {
             // Preserve grid order on ties, as in the sweeper's winning refit.
             return b.values[0]
                 .partial_cmp(&a.values[0])
@@ -335,6 +335,9 @@ fn record(
         if let Some(value) = value {
             row.push((name.clone(), json!(value)));
         }
+    }
+    if let Some(value) = metric(item.trial, "boundary_f1") {
+        row.push(("boundary_f1".into(), json!(value)));
     }
     row.push((
         "rank".into(),
@@ -591,19 +594,25 @@ pub(crate) fn finish(
         println!("{text}");
         return Ok(());
     }
-    println!("rank\ttrial_id\tscore\tprimary\tfamily");
+    print_human(board, &sweep_json);
+    Ok(())
+}
+
+#[rustfmt::skip]
+fn print_human(board: &Board, sweep_json: &str) {
+    let boundary = board.rows.iter().any(|row| row.iter().any(|(key, _)| key == "boundary_f1"));
+    println!("{}", if boundary { "rank\ttrial_id\tscore\tprimary\tboundary_f1\tfamily" } else { "rank\ttrial_id\tscore\tprimary\tfamily" });
     for row in &board.rows {
-        println!(
-            "{}\t{}\t{}\t{}\t{}",
-            cell(field(row, "rank")),
-            cell(field(row, "trial_id")),
-            cell(field(row, "score")),
-            cell(field(row, "primary")),
-            cell(field(row, "family"))
-        );
+        let mut line = format!("{}\t{}\t{}\t{}", cell(field(row, "rank")), cell(field(row, "trial_id")), cell(field(row, "score")), cell(field(row, "primary")));
+        if boundary {
+            line.push('\t');
+            line.push_str(&cell(field(row, "boundary_f1")));
+        }
+        line.push('\t');
+        line.push_str(&cell(field(row, "family")));
+        println!("{line}");
     }
     println!("sweep.json: {sweep_json}");
-    Ok(())
 }
 
 fn field<'a>(row: &'a [(String, Value)], key: &str) -> &'a Value {

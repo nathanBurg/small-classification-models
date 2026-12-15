@@ -6,10 +6,16 @@
 
 pub mod audio;
 pub mod grid;
+mod hf;
 pub mod image;
 pub mod mel;
 mod pull;
 mod registry;
+
+pub use hf::{
+    HfRef, Snapshot, StConfigs, entry_from_snapshot, entry_name, parse_hf_spec, preflight,
+    upsert_encoder,
+};
 
 pub use grid::{PatchGrid, PatchLayout, patch_layout};
 pub use pull::{RemoteFile, files_for, redact_token, write_files};
@@ -22,7 +28,7 @@ mod stub;
 pub use registry::*;
 
 #[cfg(scm_ort_backend)]
-pub use backend::{LoadedEncoder, load_encoder};
+pub use backend::{LoadedEncoder, load_encoder, load_text_encoder};
 #[cfg(not(scm_ort_backend))]
 pub use stub::{LoadedEncoder, load_encoder};
 

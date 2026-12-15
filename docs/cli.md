@@ -50,6 +50,7 @@ jobs cancel JOB_ID          Cancel a job
 doctor                      Check local configuration
 encoders list               List registry entries
 encoders pull NAME          Fetch encoder files
+encoders add SPEC           Resolve an hf: encoder into the user registry
 cache stats                 Show cache statistics
 cache prune                 Remove matching cache entries
 help [COMMAND]              Show help
@@ -71,6 +72,9 @@ Prediction output is always JSON. Pass `--output FILE` to also write it to a
 new file. Pass `--embeddings FILE` for one matrix, or `--left FILE --right FILE`
 for a pair model. Matrices use NumPy `.npy` (f32 or f64) or safetensors.
 Help lists the global `--detach` flag, but prediction rejects it with exit 2.
+When the manifest stores a met `decision_threshold`, labels use that
+positive-class probability cut and the response still includes `probabilities`.
+A model without the field, or one whose target was not met, keeps today's labels.
 
 Image, text, and audio inputs require `--cache` with precomputed embeddings.
 Raw encoding returns `NOT_IMPLEMENTED` for those modalities.
@@ -114,9 +118,15 @@ scm predict --model run/model --cache ./cache --out masks
 ```
 
 For a segmentation sweep, this scores the embedded images from the model's
-dataset version. To select images, pass `--keys FILE` or append image paths.
+dataset version. `--pixel-features filters` trains on a fixed per-pixel filter
+bank instead; the default is `patch`. See [Thin structures](segmentation.md#thin-structures).
+Predict for a filters model takes image files and does not need `--cache`.
+A `filters+dinov2` model needs both the image files and their cached grids.
+For example, run `scm predict --model run/model --cache ./cache --out masks image.png`.
+After an `auto` sweep, check `pixel_features` in `run/sweep/sweep.json` for the winning mode.
+To select images for a patch model, pass `--keys FILE` or append image paths.
 The mask ID is the dataset item ID, the requested hash, or the file stem,
-respectively. Images must already be cached. For caches without original
+respectively. Patch images must already be cached. For caches without original
 dimensions, pass image paths or rerun `scm embed` to record the dimensions.
 
 `--out` must be a new or empty directory, and the path itself must not be a
@@ -139,17 +149,35 @@ a failure never leaves partial output.
 ## Rust `scm embed`
 
 ```text
-scm embed DATASET [--encoder NAME] --model-dir DIR [--cache [ROOT]] [--batch-size N] [--device auto|cpu] [--registry FILE] [--json] [--detach]
+scm embed DATASET [--encoder NAME] [--model-dir DIR] [--cache [ROOT]] [--batch-size N] [--threads N] [--device auto|cpu] [--registry FILE] [--json] [--detach]
 ```
 
 Embed reads `dataset.json` and `items.parquet` and
 writes to the embedding cache. The encoder defaults to `minilm-l6`, the
 batch size defaults to 32, and `--device auto` (the default) uses CPU.
+`--threads N` sets ONNX intra-op threads for bulk text embedding. `N` must
+be an integer of at least 1. When the flag is omitted, the count is the
+number of available CPUs. Image embedding stays on one intra-op thread.
+Pending text rows are sorted by token length before batching, then each
+cache key is written with its own vector in dataset order.
+JSON `data` may include `items_per_second` (dataset rows divided by the
+embed pass). Existing fields are unchanged.
 `--registry` selects encoder metadata and defaults to `SCM_ENCODERS_JSON`
 or `contracts/encoders.json`.
+`--encoder hf:<repo_id>` or `--encoder hf:<repo_id>@<revision>` resolves a
+sentence-transformers text encoder or an image encoder on first use and
+writes the pinned entry to `$SCM_HOME/encoders.json`. With an `hf:` reference,
+omit `--model-dir` to use the downloaded files in the encoder cache.
+
+```text
+scm dataset import ./photos --out ./images
+scm embed ./images --encoder hf:<owner>/<vision-repo>
+```
+
 Exit 6: no `ort` feature, a non-CPU device, an unsupported encoder, text pairs,
 or a dataset whose modalities do not match the encoder. Exit 4: missing dataset, model directory, or registry.
-Exit 5: bad `items.parquet`, bad `content_sha256`, or no `--model-dir`. Exit 7
+Exit 5: bad `items.parquet`, bad `content_sha256`, an invalid Hub export,
+or a missing required `--model-dir`. Exit 7
 (`TRAIN_FAILED`): encoder load, a batch, cache I/O, or `spec.json`.
 
 `items.parquet` has `item_id`, `content_sha256` (SHA-256 of UTF-8 NFC), the
@@ -276,7 +304,39 @@ and `files` (the count).
 `SCM_ENCODER_SRC` copies those filenames from a local directory and does
 not contact the Hub. Without that directory the command fetches the same
 files from the Hub. A missing file in `SCM_ENCODER_SRC` is exit 5
-(`INVALID_INPUT`).
+(`INVALID_INPUT`). `scm encoders add` uses the same copy-or-fetch rule for
+the files it pins.
+
+## Rust `scm encoders add`
+
+```text
+scm encoders add hf:<repo_id>[@revision] [--registry FILE] [--json]
+```
+
+Resolves a Hugging Face encoder into the user registry
+(`--registry`, or `$SCM_HOME/encoders.json`). Each entry pins the commit,
+file hashes and ONNX input and output names. Sentence-transformers text
+entries use mean or CLS pooling and L2 normalization when a Normalize module
+is present.
+
+For ViT, DINOv2, DINOv3 ViT, SigLIP and SigLIP2, SCM reads `config.json`
+and `preprocessor_config.json`. It applies the configured resize, center
+crop and RGB normalization. A fixed square size resizes the entire image.
+`shortest_edge` preserves the aspect ratio. By default SCM uses
+`pooler_output` or `image_embeds` when available. With only
+`last_hidden_state`, it takes CLS for ViT and DINO or averages the patches
+for SigLIP. Explicit mean pooling skips CLS and register tokens.
+
+Use a self-contained ONNX vision tower with one float32 NCHW pixel input.
+SCM prefers `vision_model.onnx` or `vision_encoder.onnx` over `model.onnx`
+in `onnx/` or the repo root. A single image graph can also use a custom path.
+Unknown image architectures and multi-input graphs are rejected. A repo
+without ONNX exits with code 5 (`INVALID_INPUT`) and includes
+`optimum-cli export onnx --model <repo_id>`. `--json` `data` is `command`
+(`encoders.add`), `name`, `model_id`, `revision`, `fingerprint`, `dim`,
+`unchanged`, and absolute `registry`. A second run of the same commit leaves
+the file unchanged. `scm encoders list` includes the entry unless `--registry`
+or `SCM_ENCODERS_JSON` selects a file explicitly.
 
 ## Rust init
 
@@ -414,8 +474,15 @@ scm sweep DATASET_DIR [--preset NAME] [--out DIR] [--folds N] [--detach]
             similarity] [--seed N] [--batch-size N]
     [--device NAME] [--modality tabular|text|image|audio|fusion] [--time-budget DUR]
     [--max-trials N] [--max-minutes N] [--max-threads N] [--max-memory SIZE]
-    [--optimize-for OBJECTIVE] [--embeddings FILE] [--right-embeddings FILE] [--split NAME] [--feature-ops JSON] [--json]
+    [--optimize-for OBJECTIVE] [--threshold-target fpr<=NUMBER|precision>=NUMBER]
+    [--embeddings FILE] [--right-embeddings FILE] [--split NAME] [--feature-ops JSON]
+    [--pixel-features patch|filters|filters+dinov2|auto] [--json]
 ```
+
+For segmentation, `patch` is the default. `filters+dinov2` appends bilinearly
+upsampled DINOv2 embeddings to the 14 filter channels. `auto` compares all
+three [feature sets](segmentation.md#choosing-features) using held-out images.
+Both options require a DINOv2 segmentation cache and the source images and masks.
 
 `DATASET_DIR` holds `data.csv` (the last column is the target) or an
 imported dataset (`items.parquet`). `--task auto` is regression when every
@@ -425,7 +492,10 @@ grid search. Classification tries `logreg`, `ridge`, `knn`, `prototype`, `rf`,
 `mlp`, `svc`, `lightgbm`, and `xgboost` in that order. The grids match Python,
 including the preset's SVC point (`C=10`, `probability=true`). SVC uses Platt
 scaling for probability metrics and exports calibrated probabilities for
-`scm predict`. Regression, similarity,
+`scm predict`. Ridge and `linear_svc` classification heads export the same
+binary sigmoid or multiclass softmax of their decision scores. kNN probability
+metrics use neighbor vote fractions, and prototype metrics use a softmax of the
+class scores. Regression, similarity,
 quality scoring, and anomaly detection try `ridge`, `rf`, `mlp`, `lightgbm`, and
 `xgboost`. The Rust kNN trainer supports classification.
 LightGBM uses four boosting rounds, up to four leaves per tree, and at least
@@ -450,7 +520,25 @@ and caps process virtual address space on supported platforms. These trainers de
 The MLP estimate covers input copies, activations, residuals, and weights.
 `--out` defaults to `./scm-models` and `--time-budget` defaults to `5m`.
 `--max-minutes` stops launching trials after the given number of minutes.
-`--optimize-for` takes an objective alias or a JSON mapping of signed weights.
+`--optimize-for` takes an objective preset or a JSON mapping of signed weights.
+Presets are `accuracy`, `latency`, `size`, `resources`, `balanced`, `log_loss`,
+`roc_auc`, and `ece`. A preset applies the metric direction from the registry:
+`log_loss` and `ece` are minimized (weight `-1`) and `roc_auc` is maximized
+(weight `1`). Omitting the flag still ranks classification by accuracy.
+A JSON object keeps the signs you write. A positive weight ranks larger values
+first, so minimizing log loss in JSON is `{"log_loss": -1}`.
+`--threshold-target` is binary only: `fpr<=0.02` or `precision>=0.9`, with a
+finite number from 0 to 1. Multiclass, regression, and segmentation are exit 5
+(`INVALID_INPUT`). The cut uses the winner's out-of-fold probability for the
+second class (`params.classes[1]`), with no extra holdout. A row is positive
+at `p >= t`. Ties take the highest recall, then the lowest false-positive
+rate, then the highest precision, then the highest threshold. Undefined
+precision does not meet `precision>=...`. If nothing meets the target, the
+sweep records `met: false` and a `note` and does not fall back to 0.5.
+`sweep.json` and `head.decision_threshold` store the threshold and the
+out-of-fold precision, recall, and false-positive rate when a cut is chosen.
+`scm predict` labels with a met threshold and still returns probabilities.
+Models without the field are unchanged.
 By default the best trial is refit on every row
 and written as a §7.4 artifact in `model_dir` (`manifest.json`,
 `features.safetensors`, `head.safetensors`). `best.json` is not written;
@@ -494,7 +582,8 @@ chain from the final refit and applies it during prediction.
 ## Rust `scm evaluate`
 
 ```text
-scm evaluate MODEL DATA [--max-threads N] [--latency] [--json] [--detach]
+scm evaluate MODEL DATA [--max-threads N] [--latency]
+    [--model-dir DIR] [--cache [DIR]] [--registry FILE] [--json] [--detach]
 ```
 
 `MODEL` is a directory with `manifest.json`, a directory that contains
@@ -510,7 +599,20 @@ with fitted tabular state, a labeled CSV/Parquet file (`label` column) or
 an imported dataset (`dataset.json` and `items.parquet` with `features`).
 Parquet supports Snappy, LZ4 (raw and Hadoop), Brotli, and gzip; Zstandard is not
 enabled in Rust yet (its C build breaks the Windows cross-check).
-Other raw encoders return the Rust `predict` `NOT_IMPLEMENTED` error.
+An imported text dataset (a single `text` modality) is scored when the model
+encoder modality is text. Evaluate encodes each item with that encoder and
+the embedding cache `scm embed` uses, keyed by the manifest encoder
+fingerprint. `--cache` sets the cache root; omitted, or passed with no
+directory, it uses `SCM_CACHE_DIR` or `~/.cache/scm/embeddings`. Rows already
+in that cache are not encoded again. A cache miss, and `--latency`, need
+`--model-dir`: the local ONNX directory (`{encoder}.onnx` and
+`tokenizer.json`), the same flag as `scm embed`. The encoder spec comes from
+`spec.json` in that cache, or from `--registry`, `SCM_ENCODERS_JSON`, or
+`contracts/encoders.json`. Metrics match scoring those cached embeddings
+from `data.csv`. Raw image scoring is not implemented yet (exit 6,
+`NOT_IMPLEMENTED`, `raw image scoring is not implemented yet`). Audio
+encoders are not implemented (exit 6, `audio encoders are not implemented`).
+A model that is not text and has no fitted tabular encoder is exit 6 as well.
 Rust uses the saved transform and fresh-cache counts. Python refits on
 `DATA`, which can change scores, and reports actual cache writes and skips.
 
@@ -537,6 +639,10 @@ for classification.
 
 Rust-only `--latency` reports `threads` (`--max-threads` or 1), `hardware_profile` (`local`), and
 `encoder_ms_p50`, `encoder_ms_p95`, `head_ms_p50`, `head_ms_p95` (batch size 1, 20 warm-ups, 200 measurements).
+On raw tabular data it times the fitted tabular encoder and the head. On an
+imported text dataset it times one item's text encoder and the head, and
+requires `--model-dir`. An embeddings `data.csv` rejects `--latency` with
+exit 5.
 
 ## Rust `scm export`
 

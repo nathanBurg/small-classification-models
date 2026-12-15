@@ -2,8 +2,8 @@
 
 use super::{CacheInput, exclusive_write, invalid, model_err, output_error, read_keys, render};
 use scm_cache::EmbeddingCache;
-use scm_core::{CliError, EncoderSpec, Modality, ModelManifest, Pooling};
-use scm_models::{Model, segment};
+use scm_core::{CliError, EncoderSpec, Modality, ModelManifest, PixelFeatures, Pooling};
+use scm_models::{Model, filters, segment};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -154,6 +154,24 @@ pub(super) fn run(
             "--out must not contain '.' or '..' path components",
         ));
     }
+    let mode = model
+        .manifest
+        .head
+        .params
+        .get("pixel_features")
+        .map(|value| serde_json::from_value::<PixelFeatures>(value.clone()))
+        .transpose()
+        .map_err(|_| invalid("invalid head.params.pixel_features"))?
+        .unwrap_or(PixelFeatures::Patch);
+    if mode == PixelFeatures::Filters {
+        return predict_filters(model, input, output, json_mode, None);
+    }
+    let combined = mode == PixelFeatures::FiltersDinov2;
+    if combined && (input.root.is_none() || input.items.is_empty() || input.keys.is_some()) {
+        return Err(invalid(
+            "filters+dinov2 predict requires --cache and image files",
+        ));
+    }
     let Some(root) = input.root else {
         if !input.items.is_empty() {
             return Err(super::raw_encoder_unavailable(model));
@@ -187,6 +205,16 @@ pub(super) fn run(
         .segmentation
         .as_ref()
         .ok_or_else(|| invalid("missing segmentation layout"))?;
+    // The head binds the entire input row. Only the suffix comes from the cache.
+    let patch_dim = if combined {
+        encoder
+            .dim
+            .checked_sub(filters::WIDTH as u32)
+            .filter(|&d| d > 0)
+            .ok_or_else(|| invalid("invalid filters+dinov2 input width"))?
+    } else {
+        encoder.dim
+    };
     if manifest.inference.input_modality != "image"
         || encoder.pooling != Pooling::PatchGrid
         || spec.pooling != encoder.pooling
@@ -197,17 +225,21 @@ pub(super) fn run(
         || layout
             .grid_h
             .checked_mul(layout.grid_w)
-            .and_then(|p| p.checked_mul(encoder.dim))
+            .and_then(|p| p.checked_mul(patch_dim))
             != Some(spec.dim)
         || grid["format"] != segment::GRID_FORMAT
         || grid["encoder"] != encoder.name
         || grid["row_layout"] != "flat_patch_row_major"
-        || grid["patch_dim"] != encoder.dim
+        || grid["patch_dim"] != patch_dim
         || grid["inference"] != json!(layout)
     {
         return Err(invalid(
             "cached segmentation grid or encoder does not match model",
         ));
+    }
+    if combined {
+        let shape = (layout.grid_h as usize, layout.grid_w as usize);
+        return predict_filters(model, input, output, json_mode, Some((&cache, shape)));
     }
     let classes = &manifest
         .task
@@ -305,6 +337,59 @@ pub(super) fn run(
     let data = json!({"command":"predict", "class_map":classes, "rows":rows});
     let report = data.to_string();
     publish(out, &masks, report.as_bytes())?;
+    print!("{}", render(&crate::REDACTOR.data(data, json_mode))?);
+    Ok(())
+}
+
+#[rustfmt::skip]
+fn predict_filters(model: &Model, input: CacheInput<'_>, output: Option<&Path>, json_mode: bool, cached: Option<(&EmbeddingCache, (usize, usize))>) -> Result<(), CliError> {
+    if input.items.is_empty() {
+        return Err(invalid("filters segmentation predict requires image files"));
+    }
+    let out = output.ok_or_else(|| invalid("segmentation predict requires --out DIR"))?;
+    let stripped = out.as_os_str().to_string_lossy().trim_end_matches(['/', std::path::MAIN_SEPARATOR]).to_owned();
+    let out = if stripped.is_empty() { out } else { Path::new(&stripped) };
+    if fs::symlink_metadata(out).is_ok_and(|meta| meta.file_type().is_symlink()) || out.is_dir() && fs::read_dir(out).map_err(|e| output_error(out, &e))?.next().is_some() {
+        return Err(invalid("use a new or empty --out directory for masks"));
+    }
+    let classes = &model.manifest.task.segmentation.as_ref().ok_or_else(|| invalid("missing segmentation class map"))?.class_map;
+    let mut ids = HashSet::new();
+    let mut rows = Vec::new();
+    let mut masks = Vec::new();
+    for path in input.items {
+        let bytes = fs::read(path).map_err(|e| invalid(format!("{path}: {e}")))?;
+        let id = Path::new(path).file_stem().and_then(|s| s.to_str()).filter(|id| !id.is_empty()).ok_or_else(|| invalid("invalid image name"))?;
+        if !ids.insert(id.to_string()) {
+            return Err(invalid(format!("duplicate image id {id:?}")));
+        }
+        let image = scm_encoders::image::decode_rgb(&bytes).map_err(|e| invalid(e.to_string()))?;
+        let (width, height) = image.dimensions();
+        let feats = scm_models::filters::bank(&scm_models::filters::luminance(image.pixels()), width, height).map_err(|e| invalid(e.to_string()))?;
+        let mut pixels = Vec::with_capacity(width * height);
+        if let Some((cache, shape)) = cached {
+            let key = scm_core::content_hash_bytes(&bytes);
+            let row = cache.get_many(&[&key]).map_err(|e| invalid(e.to_string()))?
+                .pop().flatten().ok_or_else(|| invalid(format!("cache miss\n{key}")))?;
+            let grid = segment::PixelGrid::new(&row, shape, (width, height)).map_err(model_err)?;
+            for batch in grid.batches(&feats) {
+                pixels.extend(segment::predict_rows(model, &batch, model.manifest.encoders[0].dim as usize).map_err(model_err)?);
+            }
+        } else {
+            for chunk in feats.chunks(65_536 * filters::WIDTH) {
+                pixels.extend(segment::predict_rows(model, chunk, filters::WIDTH).map_err(model_err)?);
+            }
+        }
+        let mut counts = [0usize; 256];
+        for &p in &pixels {
+            counts[p as usize] += 1;
+        }
+        let fractions: BTreeMap<_, _> = classes.keys().map(|&id| (id, counts[id as usize] as f64 / pixels.len() as f64)).collect();
+        let mask = format!("masks/{id}.png");
+        masks.push((mask.clone(), segment::encode_png(width as u32, height as u32, &pixels).map_err(|e| invalid(e.to_string()))?));
+        rows.push(json!({"id": id, "width": width, "height": height, "mask": mask, "class_fractions": fractions}));
+    }
+    let data = json!({"command":"predict", "class_map": classes, "rows": rows});
+    publish(out, &masks, data.to_string().as_bytes())?;
     print!("{}", render(&crate::REDACTOR.data(data, json_mode))?);
     Ok(())
 }

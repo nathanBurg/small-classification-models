@@ -21,7 +21,7 @@ impl ItemError {
     }
 }
 
-pub(super) fn content_root(spec: &DatasetSpec) -> Result<PathBuf, CliError> {
+pub(crate) fn content_root(spec: &DatasetSpec) -> Result<PathBuf, CliError> {
     let uri = spec
         .source
         .as_ref()
@@ -58,7 +58,7 @@ fn image_bytes(root: &Path, item: &Item) -> Result<Vec<u8>, String> {
     content_bytes(root, &item.cell, &item.digest, &item.id, "image")
 }
 
-pub(super) fn content_bytes(
+pub(crate) fn content_bytes(
     root: &Path,
     relative: &str,
     digest: &str,

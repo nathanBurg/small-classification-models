@@ -11,7 +11,23 @@ pub enum ObjectiveSpec {
     Weights(Vec<(String, f64)>),
 }
 
+const OBJECTIVE_PRESETS: &str = "accuracy, latency, size, resources, balanced, log_loss, roc_auc, ece";
+
+/// Probability metrics are also concrete names. A JSON weight keeps the sign the
+/// caller wrote. The bare preset applies the registry direction instead.
+fn probability_axis(name: &str) -> Option<&'static str> {
+    match name {
+        "log_loss" => Some("log_loss"),
+        "roc_auc" => Some("roc_auc"),
+        "ece" => Some("ece"),
+        _ => None,
+    }
+}
+
 fn presets<'a>(name: &str, primary: &'a str) -> Option<Vec<&'a str>> {
+    if let Some(axis) = probability_axis(name) {
+        return Some(vec![axis]);
+    }
     // Rust sweep uses one fixed embedding table for all trials.
     Some(match name {
         "accuracy" => vec![primary],
@@ -56,7 +72,7 @@ pub(crate) fn resolve(spec: &ObjectiveSpec, primary: &str) -> Result<Vec<(String
                 } else {
                     format!("'{}'", name.escape_debug().to_string().replace("\\\"", "\""))
                 };
-                crate::invalid(&format!("unknown objective preset {quoted}; expected one of accuracy, latency, size, resources, balanced"))
+                crate::invalid(&format!("unknown objective preset {quoted}; expected one of {OBJECTIVE_PRESETS}"))
             })?;
             for axis in axes {
                 add(axis, direction(axis));
@@ -67,7 +83,9 @@ pub(crate) fn resolve(spec: &ObjectiveSpec, primary: &str) -> Result<Vec<(String
                 if !weight.is_finite() {
                     return Err(crate::invalid("objective weight must be finite"));
                 }
-                if let Some(axes) = natural(name) {
+                if probability_axis(name).is_some() {
+                    add(name, *weight);
+                } else if let Some(axes) = natural(name) {
                     for axis in axes {
                         add(axis, weight * direction(axis));
                     }
@@ -242,4 +260,32 @@ pub fn metric_value(trial: &TrialResult, name: &str) -> Option<f64> {
         _ => None,
     };
     field.filter(|value| value.is_finite())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ObjectiveSpec, resolve};
+
+    #[test]
+    fn probability_presets_follow_registry_direction() {
+        let primary = "macro_f1";
+        assert_eq!(resolve(&ObjectiveSpec::Preset("log_loss".into()), primary).unwrap(), vec![("log_loss".into(), -1.0)]);
+        assert_eq!(resolve(&ObjectiveSpec::Preset("ece".into()), primary).unwrap(), vec![("ece".into(), -1.0)]);
+        assert_eq!(resolve(&ObjectiveSpec::Preset("roc_auc".into()), primary).unwrap(), vec![("roc_auc".into(), 1.0)]);
+        assert_eq!(resolve(&ObjectiveSpec::Preset("accuracy".into()), primary).unwrap(), vec![("macro_f1".into(), 1.0)]);
+    }
+
+    #[test]
+    fn json_probability_weights_keep_the_written_sign() {
+        let weights = vec![("log_loss".into(), -1.0)];
+        assert_eq!(resolve(&ObjectiveSpec::Weights(weights), "accuracy").unwrap(), vec![("log_loss".into(), -1.0)]);
+        let weights = vec![("log_loss".into(), 1.0)];
+        assert_eq!(resolve(&ObjectiveSpec::Weights(weights), "accuracy").unwrap(), vec![("log_loss".into(), 1.0)]);
+    }
+
+    #[test]
+    fn unknown_preset_names_the_probability_objectives() {
+        let err = resolve(&ObjectiveSpec::Preset("bogus".into()), "accuracy").unwrap_err().to_string();
+        assert!(err.contains("log_loss, roc_auc, ece"), "{err}");
+    }
 }

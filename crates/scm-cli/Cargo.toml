@@ -55,3 +55,7 @@ tempfile = "=3.27.0"
 [[test]]
 name = "embed_ort"
 required-features = ["ort"]
+
+[[test]]
+name = "evaluate_text"
+required-features = ["ort"]

@@ -283,13 +283,18 @@ fn normalized_path(path: &Path) -> PathBuf {
 }
 
 pub(crate) fn raw_encoder_unavailable(model: &Model) -> CliError {
-    let modality = &model.manifest.inference.input_modality;
-    CliError::new(
-        "NOT_IMPLEMENTED",
-        format!(
-            "{modality} encoders are not available in Rust yet; pass --cache with embeddings from Python scm embed"
-        ),
-    )
+    let modality = model.manifest.inference.input_modality.as_str();
+    let message = match modality {
+        "audio" => "audio encoders are not implemented".to_string(),
+        "image" => "raw image scoring is not implemented yet".to_string(),
+        "text" => "raw text scoring needs an imported text dataset".to_string(),
+        "tabular" => {
+            "this model has no fitted tabular encoder; pass an embeddings directory with data.csv"
+                .to_string()
+        }
+        other => format!("{other} encoders are not implemented"),
+    };
+    CliError::new("NOT_IMPLEMENTED", message)
 }
 
 fn score_raw(model: &Model, items: &[String]) -> Result<(PredictionBatch, Vec<String>), CliError> {

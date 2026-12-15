@@ -122,6 +122,8 @@ fn text_embed_writes_content_sha256_keys() {
     assert_eq!(body["n_embedded"], 2);
     assert_eq!(body["n_skipped"], 0);
     assert_eq!(body["n_failed"], 0);
+    let rate = body["items_per_second"].as_f64().unwrap();
+    assert!(rate.is_finite() && rate > 0.0, "{rate}");
     assert_eq!(body["dim"], 2);
     assert_eq!(body["device"], "auto");
     assert_eq!(body["modality"], "text");
@@ -316,4 +318,109 @@ fn hash_mismatch_is_invalid_input() {
     let err: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(err["error"]["code"], "INVALID_INPUT");
     assert!(stdout.contains("does not match"), "{stdout}");
+}
+
+fn within_tolerance(left: &[f32], right: &[f32]) -> bool {
+    assert_eq!(left.len(), right.len());
+    let (mut dot, mut left_sq, mut right_sq, mut max_abs) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+    for (a, b) in left.iter().zip(right) {
+        let a = f64::from(*a);
+        let b = f64::from(*b);
+        max_abs = max_abs.max((a - b).abs());
+        dot += a * b;
+        left_sq += a * a;
+        right_sq += b * b;
+    }
+    let cosine = dot / (left_sq * right_sq).sqrt();
+    cosine >= 0.9999 && max_abs <= 1e-4
+}
+
+fn mixed_rows() -> (ItemsTable, Vec<String>) {
+    let texts = [
+        "hi",
+        "hello world",
+        "one two three four five six seven eight nine ten eleven twelve",
+        "short",
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa",
+        "x",
+        "a longer row with several tokens in the middle of the batch",
+        "yo",
+    ];
+    let hashes: Vec<String> = texts.iter().copied().map(content_hash_text).collect();
+    let table = ItemsTable {
+        columns: vec![
+            text_column("item_id", ["a", "b", "c", "d", "e", "f", "g", "h"]),
+            text_column("content_sha256", hashes.iter().map(String::as_str)),
+            text_column("text", texts),
+            text_column("label", ["class"; 8]),
+        ],
+    };
+    (table, hashes)
+}
+
+fn cached_rows(cache: &Path, fingerprint: &str, keys: &[String]) -> Vec<Vec<f32>> {
+    let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+    scm_cache::EmbeddingCache::open(cache, fingerprint)
+        .unwrap()
+        .get_many(&refs)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.expect("cache key"))
+        .collect()
+}
+
+fn embed_mixed(label: &str, extra: &[&str]) -> (Value, Vec<Vec<f32>>) {
+    let root = scratch(label);
+    let registry = tiny_registry(&root);
+    let (items, hashes) = mixed_rows();
+    let data = dataset(&root, r#"{"text":"text"}"#, Some(&items));
+    let cache = root.join("cache");
+    let mut args = vec![
+        "embed".to_string(),
+        data.display().to_string(),
+        "--encoder".into(),
+        "tiny".into(),
+        "--registry".into(),
+        registry.display().to_string(),
+        "--model-dir".into(),
+        fixtures().display().to_string(),
+        "--cache".into(),
+        cache.display().to_string(),
+    ];
+    args.extend(extra.iter().copied().map(str::to_string));
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let started = std::time::Instant::now();
+    let (code, stdout, stderr) = run(&refs);
+    let elapsed = started.elapsed();
+    assert_eq!(code, 0, "{stderr}{stdout}");
+    let body: Value = serde_json::from_str(&stdout).unwrap();
+    let data = body["data"].clone();
+    let n = data["n_items"].as_u64().unwrap() as f64;
+    let ms = elapsed.as_secs_f64() * 1000.0 / n;
+    let rate = data["items_per_second"].as_f64().unwrap();
+    assert!(rate.is_finite() && rate > 0.0, "{rate}");
+    println!("mixed-length ms/item={ms:.4} items={n:.0} items_per_second={rate:.4} args={extra:?}");
+    let fingerprint = data["encoder_fingerprint"].as_str().unwrap();
+    let rows = cached_rows(&cache, fingerprint, &hashes);
+    (data, rows)
+}
+
+#[test]
+fn threads_and_length_order_stay_within_tolerance() {
+    let (_, one) = embed_mixed("mix-t1", &["--threads", "1", "--batch-size", "8"]);
+    let (_, four) = embed_mixed("mix-t4", &["--threads", "4", "--batch-size", "8"]);
+    let (_, single) = embed_mixed("mix-b1", &["--threads", "1", "--batch-size", "1"]);
+    let (_, sorted) = embed_mixed("mix-default", &["--batch-size", "8"]);
+    for (label, rows) in [
+        ("threads-4", &four),
+        ("batch-1", &single),
+        ("default", &sorted),
+    ] {
+        for (index, (left, right)) in one.iter().zip(rows).enumerate() {
+            assert!(
+                within_tolerance(left, right),
+                "{label} row {index} left={left:?} right={right:?}"
+            );
+        }
+    }
 }

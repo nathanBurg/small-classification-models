@@ -8,7 +8,7 @@ use scm_embed::{PoolKind, pool};
 
 use super::{LoadedEncoder, ort_err, read_session, register_count};
 use crate::grid::{HIDDEN, INPUT_SIZE, patch_geometry};
-use crate::image::{preprocess_images, preprocess_images_squash};
+use crate::image::{preprocess_batch, preprocess_images_squash};
 use crate::{PatchGrid, patch_layout, registry::invalid};
 
 const POOLER: &str = "pooler_output";
@@ -53,8 +53,14 @@ impl LoadedEncoder {
             return Err(invalid("patch_grid pooling requires embed_image_grids"));
         }
         let preprocess = image_preprocess(&self.spec)?;
+        let square = self
+            .spec
+            .extra
+            .as_ref()
+            .and_then(|e| e.get("resize_square"))
+            .is_some_and(|v| v == true);
         let pixels =
-            preprocess_images(images, preprocess).map_err(|err| invalid(err.to_string()))?;
+            preprocess_batch(images, preprocess, square).map_err(|err| invalid(err.to_string()))?;
         self.embed_pixels(&pixels)
     }
 
@@ -72,11 +78,12 @@ impl LoadedEncoder {
         }
         let pixels = pixels.as_standard_layout();
         let value = ort::value::TensorRef::from_array_view(pixels.view()).map_err(ort_err)?;
+        let input = image_name(&self.spec, "onnx_pixel_values", "pixel_values");
         let outputs = self
             .session
-            .run(ort::inputs!["pixel_values" => value])
+            .run(ort::inputs![input.to_owned() => value])
             .map_err(ort_err)?;
-        let name = output_name(&self.spec.pooling);
+        let name = output_name(&self.spec);
         let value = outputs
             .get(name)
             .ok_or_else(|| invalid(format!("ONNX outputs missing {name}")))?;
@@ -207,7 +214,7 @@ fn image_preprocess(spec: &EncoderSpec) -> Result<&ImagePreprocess> {
 }
 
 fn require_outputs(spec: &EncoderSpec, has_output: impl Fn(&str) -> bool) -> Result<()> {
-    let selected = output_name(&spec.pooling);
+    let selected = output_name(spec);
     let required = spec
         .onnx
         .as_ref()
@@ -235,12 +242,23 @@ fn require_outputs(spec: &EncoderSpec, has_output: impl Fn(&str) -> bool) -> Res
     }
 }
 
-fn output_name(pooling: &Pooling) -> &'static str {
-    match pooling {
-        Pooling::Pooler => POOLER,
-        Pooling::Last4 => LAST4,
-        _ => HIDDEN,
-    }
+fn image_name<'a>(spec: &'a EncoderSpec, key: &str, default: &'a str) -> &'a str {
+    spec.extra
+        .as_ref()
+        .and_then(|extra| extra.get(key)?.as_str())
+        .unwrap_or(default)
+}
+
+fn output_name(spec: &EncoderSpec) -> &str {
+    image_name(
+        spec,
+        "onnx_output",
+        match spec.pooling {
+            Pooling::Pooler => POOLER,
+            Pooling::Last4 => LAST4,
+            _ => HIDDEN,
+        },
+    )
 }
 
 fn check_registers(spec: &EncoderSpec, session: &Session, registers: usize) -> Result<()> {
@@ -335,7 +353,7 @@ fn pool_image(spec: &EncoderSpec, output: ArrayViewD<'_, f32>) -> Result<Array2<
     if output.ndim() != rank {
         return Err(invalid(format!(
             "{} must have rank {rank}, got {}",
-            output_name(&spec.pooling),
+            output_name(spec),
             output.ndim()
         )));
     }
@@ -470,7 +488,7 @@ mod tests {
             (Pooling::Gap, HIDDEN, vec![8.]),
             (Pooling::ClsMean, HIDDEN, vec![2., 8.]),
         ] {
-            assert_eq!(output_name(&kind), name);
+            assert_eq!(output_name(&spec(kind.clone(), 1)), name);
             let output = if name == POOLER {
                 pooler.view().into_dyn()
             } else {
@@ -487,7 +505,7 @@ mod tests {
         let states = Array4::from_shape_fn((2, 4, 3, 2), |(b, l, t, d)| {
             (100 * b + 10 * l + 2 * t + d) as f32
         });
-        assert_eq!(output_name(&spec.pooling), LAST4);
+        assert_eq!(output_name(&spec), LAST4);
         let pool = |spec: &EncoderSpec| pool_image(spec, states.view().into_dyn()).unwrap();
         assert_eq!(
             pool(&spec),
