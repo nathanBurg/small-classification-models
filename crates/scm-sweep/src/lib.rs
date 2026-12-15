@@ -37,6 +37,7 @@ mod resources;
 pub mod retrain;
 mod run;
 mod tabular;
+mod threshold;
 mod train_plan;
 pub use run::run_dir;
 pub use tabular::{Args as SweepArgs, FeatureTable, NamedCv, Staged, TrainInput, run as run_tabular, run_train, run_with_cv as run_tabular_with_cv, validate_train_limits, write_head};
@@ -439,7 +440,11 @@ impl Sweeper {
         .min_by_key(|(limit, _)| *limit);
         let deadline = budget.map(|(limit, reason)| (clock(), limit, reason));
         let (metric, splits) = if segmentation.is_some() {
-            ("miou", "image_grouped")
+            let metric = match self.config.metric {
+                Some(name @ ("pixel_accuracy" | "mean_class_accuracy")) => name,
+                _ => "miou",
+            };
+            (metric, "image_grouped")
         } else {
             (metric_name(&self.config)?, split_name(task))
         };
@@ -517,7 +522,7 @@ impl Sweeper {
                 })();
                 if let Err(error) = measured {
                     let message = format!("refit failed: {error}");
-                    run.error = Some(message.clone());
+                    run.error = Some((TrialStatus::Failed, message.clone()));
                     trial.status = TrialStatus::Failed;
                     trial.error = Some(message);
                 }
@@ -590,6 +595,32 @@ enum Spec {
 
 const APP_BASELINE_SVC_C: u32 = 10;
 
+/// Largest class-pair training set that fits the SVC trainer's 200 MiB f32 kernel cache.
+pub const SVC_KERNEL_MAX_ROWS: usize = 7_240;
+
+fn svc_exclusion_reason(usage: std::fmt::Arguments<'_>) -> String {
+    format!("svc excluded: {usage}, above the {SVC_KERNEL_MAX_ROWS} rows that fit the 200 MiB SVC kernel cache")
+}
+
+fn oversized_svc_pair<'a>(labels: &Labels, training_sets: impl Iterator<Item = &'a [usize]>) -> Option<usize> {
+    let Labels::Class { y, names } = labels else { return None };
+    training_sets
+        .filter(|rows| rows.len() > SVC_KERNEL_MAX_ROWS)
+        .map(|rows| {
+            if names.len() == 2 {
+                return rows.len();
+            }
+            let mut counts = vec![0; names.len()];
+            for &row in rows {
+                counts[y[row]] += 1;
+            }
+            counts.sort_unstable_by(|a, b| b.cmp(a));
+            counts[0] + counts[1]
+        })
+        .max()
+        .filter(|&pair| pair > SVC_KERNEL_MAX_ROWS)
+}
+
 /// Python `derive_trial_seed`: the first 32 bits of SHA-256 of `"{seed}:{index}"`.
 fn trial_seed(sweep_seed: u64, index: usize) -> Result<u64> {
     let digest = scm_core::content_hash_text(&format!("{sweep_seed}:{index}"));
@@ -607,7 +638,7 @@ struct Ran {
     utility: f64,
     folds: Vec<f64>,
     metrics: BTreeMap<String, Vec<f64>>,
-    error: Option<String>,
+    error: Option<(TrialStatus, String)>,
     holdout_metrics: Option<std::collections::BTreeMap<String, f64>>,
     fit_seconds: Option<f64>,
 }
@@ -797,6 +828,12 @@ fn run_trial(
     let mut holdout_metrics = None;
     let mut fit_seconds = 0.0;
     let splits = folds.iter().map(|(train, val)| (train.as_slice(), val.as_slice())).chain(holdout);
+    if task == Task::Classification && matches!(spec, Spec::Svc(..) | Spec::AppBaselineSvc) {
+        if let Some(rows) = oversized_svc_pair(&data.labels, splits.clone().map(|(train, _)| train)) {
+            let reason = svc_exclusion_reason(format_args!("a training fold uses {rows} rows for one class pair"));
+            return unranked(index, spec, TrialStatus::Pruned, reason);
+        }
+    }
     for (fold, (train, val)) in splits.enumerate() {
         let key = (cache.token.clone(), fold);
         let features = match cache.fitted.entry(key) {
@@ -859,6 +896,10 @@ fn run_trial(
 }
 
 fn failed(index: usize, spec: &Spec, error: String) -> Ran {
+    unranked(index, spec, TrialStatus::Failed, error)
+}
+
+fn unranked(index: usize, spec: &Spec, status: TrialStatus, error: String) -> Ran {
     Ran {
         index,
         spec: spec.clone(),
@@ -866,7 +907,7 @@ fn failed(index: usize, spec: &Spec, error: String) -> Ran {
         utility: f64::NEG_INFINITY,
         folds: Vec::new(),
         metrics: BTreeMap::new(),
-        error: Some(error),
+        error: Some((status, error)),
         holdout_metrics: None,
         fit_seconds: None,
     }
@@ -1052,46 +1093,103 @@ fn score_fold(head: &Head, data: &Dataset, rows: &[usize], (task, metric): (Task
 
 fn score_holdout(head: &Head, data: &Dataset, rows: &[usize], features: Option<&Pipeline>, task: Task) -> Result<std::collections::BTreeMap<String, f64>> {
     let (x, width) = transform_rows(data, rows, features)?;
-    match (&data.labels, head) {
-        (Labels::Class { y, names }, Head::Linear(head)) if head.family == "logreg" => {
+    match &data.labels {
+        Labels::Class { y, names } => {
             let truth: Vec<_> = rows.iter().map(|&row| y[row] as i32).collect();
-            let pred = predict_labels(head, &x, rows.len(), width);
+            let (pred, proba) = class_prediction(head, &x, rows.len(), width)?;
+            let flat = proba.map(|values| values.into_iter().flatten().collect::<Vec<_>>());
             let classes: Vec<_> = (0..names.len() as i32).collect();
-            let proba: Vec<_> = (0..rows.len())
-                .flat_map(|row| {
-                    let mut logits: Vec<_> = head.intercept.iter().enumerate().map(|(c, &bias)| dot(&x, row, width, &head.coef, c, bias)).collect();
-                    if logits.len() == 1 {
-                        logits.insert(0, 0.0);
-                    }
-                    scm_models::softmax(&logits)
-                })
-                .collect();
-            scm_eval::classification_metrics(&truth, &pred, &classes, Some(&proba))
-        }
-        (Labels::Class { y, names }, _) => {
-            let truth: Vec<_> = rows.iter().map(|&row| y[row] as i32).collect();
-            let (pred, proba) = match head {
-                Head::Svc(head) => head.predict_with_probabilities(&x, width).map_err(model)?,
-                Head::Gbdt(head, _) => {
-                    let proba = gbdt_probabilities(head, &x, width)?;
-                    (probability_labels(&proba), Some(proba))
-                }
-                Head::Mlp(head) => {
-                    let proba = mlp_probabilities(head, &x, width)?;
-                    (probability_labels(&proba), Some(proba))
-                }
-                Head::Rf(head) => {
-                    let proba = rf_probabilities(head, &x)?;
-                    (probability_labels(&proba), Some(proba))
-                }
-                _ => (predict_head(head, &x, rows.len(), width)?, None),
-            };
-            let proba = proba.map(|values| values.into_iter().flatten().collect::<Vec<_>>());
-            let classes: Vec<_> = (0..names.len() as i32).collect();
-            scm_eval::classification_metrics(&truth, &pred, &classes, proba.as_deref())
+            scm_eval::classification_metrics(&truth, &pred, &classes, flat.as_deref())
         }
         _ => continuous_metrics(head, data, rows, &x, width, task),
     }
+}
+
+type ClassPrediction = (Vec<i32>, Option<Vec<Vec<f64>>>);
+
+/// Positive-class probability for every row, from the winner's out-of-fold fits.
+pub(crate) fn out_of_fold_positive(data: &Dataset, trials: &[TrialResult], specs: &[Spec], folds: &[(Vec<usize>, Vec<usize>)], best: &str) -> Result<Vec<(bool, f64)>> {
+    let (trial, spec) = trials.iter().zip(specs).find(|(trial, _)| trial.trial_id == best).ok_or_else(|| invalid("best trial is missing"))?;
+    let Labels::Class { y, names } = &data.labels else {
+        return Err(invalid("threshold selection requires binary classification"));
+    };
+    if names.len() != 2 || data.width == 0 || data.x.len() % data.width != 0 {
+        return Err(invalid("threshold selection requires binary classification"));
+    }
+    let n = data.x.len() / data.width;
+    if folds.is_empty() || y.len() != n {
+        return Err(invalid("threshold selection needs out-of-fold predictions"));
+    }
+    let mut slots = vec![None; n];
+    for (train, val) in folds {
+        let features = fit_features(&trial.config.features.ops, data, train).map_err(Error::InvalidInput)?;
+        let head = fit_rows(spec, data, train, features.as_ref(), trial.seed)?;
+        let (x, width) = transform_rows(data, val, features.as_ref())?;
+        let proba = class_prediction(&head, &x, val.len(), width)?
+            .1
+            .ok_or_else(|| invalid("winner has no class probabilities for threshold selection"))?;
+        if proba.len() != val.len() {
+            return Err(invalid("winner has no class probabilities for threshold selection"));
+        }
+        for (offset, &row) in val.iter().enumerate() {
+            let Some(probability) = proba[offset].get(1).copied().filter(|value| value.is_finite()) else {
+                return Err(invalid("out-of-fold predictions must cover each row once with a finite probability"));
+            };
+            if row >= n || slots[row].is_some() {
+                return Err(invalid("out-of-fold predictions must cover each row once with a finite probability"));
+            }
+            slots[row] = Some((y[row] == 1, probability));
+        }
+    }
+    slots.into_iter().collect::<Option<Vec<_>>>().ok_or_else(|| invalid("out-of-fold predictions must cover each row once"))
+}
+
+fn class_prediction(head: &Head, x: &[f64], n: usize, width: usize) -> Result<ClassPrediction> {
+    match head {
+        Head::Linear(head) if head.family == "logreg" => Ok((predict_labels(head, x, n, width), Some(logreg_probabilities(head, x, n, width)))),
+        // Same margin mapping segmentation uses when a ridge head has no stored probabilities.
+        Head::Linear(head) if !head.regression && matches!(head.family.as_str(), "ridge" | "linear_svc") => {
+            let scores = linear_scores(head, x, n, width);
+            Ok((predict_labels(head, x, n, width), Some(scm_models::probs(&scores, head.intercept.len() == 1))))
+        }
+        Head::Svc(head) => head.predict_with_probabilities(x, width).map_err(model),
+        Head::Gbdt(head, _) => {
+            let proba = gbdt_probabilities(head, x, width)?;
+            Ok((probability_labels(&proba), Some(proba)))
+        }
+        Head::Mlp(head) => {
+            let proba = mlp_probabilities(head, x, width)?;
+            Ok((probability_labels(&proba), Some(proba)))
+        }
+        Head::Rf(head) => {
+            let proba = rf_probabilities(head, x)?;
+            Ok((probability_labels(&proba), Some(proba)))
+        }
+        Head::Knn(head) => {
+            let (pred, proba) = knn_prediction(head, x, n, width)?;
+            Ok((pred, Some(proba)))
+        }
+        Head::Prototype(head) => Ok((predict_prototype(head, x, n, width)?, Some(prototype_probabilities(head, x, n, width)?))),
+        _ => Ok((predict_head(head, x, n, width)?, None)),
+    }
+}
+
+fn logreg_probabilities(head: &LinearHead, x: &[f64], n: usize, width: usize) -> Vec<Vec<f64>> {
+    (0..n)
+        .map(|row| {
+            let mut logits: Vec<_> = head.intercept.iter().enumerate().map(|(c, &bias)| dot(x, row, width, &head.coef, c, bias)).collect();
+            if logits.len() == 1 {
+                logits.insert(0, 0.0);
+            }
+            scm_models::softmax(&logits)
+        })
+        .collect()
+}
+
+fn linear_scores(head: &LinearHead, x: &[f64], n: usize, width: usize) -> Vec<Vec<f64>> {
+    (0..n)
+        .map(|row| head.intercept.iter().enumerate().map(|(class, &bias)| dot(x, row, width, &head.coef, class, bias)).collect())
+        .collect()
 }
 
 fn continuous_metrics(head: &Head, data: &Dataset, rows: &[usize], x: &[f64], width: usize, task: Task) -> Result<std::collections::BTreeMap<String, f64>> {
@@ -1185,6 +1283,11 @@ fn predict_values(head: &LinearHead, x: &[f64], n: usize, width: usize) -> Vec<f
 
 /// Brute-force kNN. Ties keep the lower reference index, then the lower class index.
 fn predict_knn(head: &KnnHead, x: &[f64], n: usize, width: usize) -> Result<Vec<i32>> {
+    Ok(knn_prediction(head, x, n, width)?.0)
+}
+
+/// Labels plus neighbor vote fractions. Fractions sum to 1 and follow class order.
+fn knn_prediction(head: &KnnHead, x: &[f64], n: usize, width: usize) -> Result<(Vec<i32>, Vec<Vec<f64>>)> {
     if width != head.width || head.n_train == 0 || head.reference.len() != head.n_train * width || head.targets.len() != head.n_train {
         return Err(invalid("knn head shape mismatch"));
     }
@@ -1194,6 +1297,7 @@ fn predict_knn(head: &KnnHead, x: &[f64], n: usize, width: usize) -> Result<Vec<
         return Err(invalid("n_neighbors must be at least 1"));
     }
     let mut labels = Vec::with_capacity(n);
+    let mut probabilities = Vec::with_capacity(n);
     for row in 0..n {
         let features = &x[row * width..(row + 1) * width];
         let dist = knn_distances(features, &head.reference, width, manhattan);
@@ -1210,12 +1314,14 @@ fn predict_knn(head: &KnnHead, x: &[f64], n: usize, width: usize) -> Result<Vec<
             }
             totals[class as usize] += weight;
         }
-        if totals.iter().sum::<f64>() == 0.0 {
+        let sum = totals.iter().sum::<f64>();
+        if sum == 0.0 {
             return Err(invalid("knn weights sum to zero"));
         }
         labels.push(argmax(&totals) as i32);
+        probabilities.push(totals.iter().map(|value| value / sum).collect());
     }
-    Ok(labels)
+    Ok((labels, probabilities))
 }
 
 fn manhattan(metric: &str, power: f64) -> Result<bool> {
@@ -1290,6 +1396,11 @@ fn predict_prototype(head: &PrototypeHead, x: &[f64], n: usize, width: usize) ->
 fn raw_sq(row: &[f64], head: &PrototypeHead, class: usize) -> f64 {
     let start = class * head.width;
     row.iter().zip(&head.centroids[start..start + head.width]).map(|(a, b)| (a - f64::from(*b)) * (a - f64::from(*b))).sum()
+}
+
+fn prototype_probabilities(head: &PrototypeHead, x: &[f64], n: usize, width: usize) -> Result<Vec<Vec<f64>>> {
+    let _ = predict_prototype(head, x, n, width)?;
+    Ok((0..n).map(|row| scm_models::softmax(&proto_scores(head, &x[row * width..(row + 1) * width]))).collect())
 }
 
 fn proto_scores(head: &PrototypeHead, row: &[f64]) -> Vec<f64> {
@@ -1392,7 +1503,7 @@ fn trial_result(splits: &str, trial: &Ran, trial_config: TrialConfig, digest: St
     let mut parsed = serde_json::json!({
         "schema_version": 1,
         "trial_id": trial_id(trial.index),
-        "status": if trial.error.is_some() { TrialStatus::Failed } else { TrialStatus::Ok },
+        "status": trial.error.as_ref().map_or(&TrialStatus::Ok, |(status, _)| status),
         "config": trial_config,
         "config_hash": digest,
         "seed": seed,
@@ -1402,7 +1513,7 @@ fn trial_result(splits: &str, trial: &Ran, trial_config: TrialConfig, digest: St
     if let Some(seconds) = trial.fit_seconds {
         parsed["fit_seconds"] = serde_json::json!(seconds);
     }
-    if let Some(error) = &trial.error {
+    if let Some((_, error)) = &trial.error {
         parsed["error"] = serde_json::Value::String(error.clone());
     } else {
         if let Some(metrics) = &trial.holdout_metrics {
@@ -1446,8 +1557,9 @@ fn summary(config: &SweepConfig, data: &Dataset, n: usize, trials: &[TrialResult
     let n_train = u32::try_from(n).map_err(|_| invalid("too many rows"))?;
     let ok = trials.iter().filter(|trial| trial.status == TrialStatus::Ok).count();
     let failed = trials.iter().filter(|trial| trial.status == TrialStatus::Failed).count();
+    let pruned = trials.iter().filter(|trial| trial.status == TrialStatus::Pruned).count();
     let text = format!(
-        r#"{{"schema_version":1,"sweep_id":"sweep","started_at":"1970-01-01T00:00:00Z","finished_at":"1970-01-01T00:00:00Z","dataset":{{"name":"memory","version":"0","n_train":{n_train},"n_val":null,"split":null}},"task":{{"type":"{task_type}","target":"{target}"{classes},"query_column":null,"relevance_column":null,"left_column":null,"right_column":null,"primary_metric":"{metric}"}},"search":{{"backend":"grid","seed":{seed},"cv":{{"splits":"{splits}","version":null}},"budget":{{"max_trials":{max_trials},"max_minutes":{max_minutes}}}}},"objectives":{{"{metric}":{weight}}},"hardware":{{"profile":"local","executor":"local"}},"n_trials":{{"ok":{ok},"failed":{failed},"pruned":0}},"best_trial_id":"{best_id}","pareto_trial_ids":["{best_id}"],"trials_file":"trials.jsonl"}}"#,
+        r#"{{"schema_version":1,"sweep_id":"sweep","started_at":"1970-01-01T00:00:00Z","finished_at":"1970-01-01T00:00:00Z","dataset":{{"name":"memory","version":"0","n_train":{n_train},"n_val":null,"split":null}},"task":{{"type":"{task_type}","target":"{target}"{classes},"query_column":null,"relevance_column":null,"left_column":null,"right_column":null,"primary_metric":"{metric}"}},"search":{{"backend":"grid","seed":{seed},"cv":{{"splits":"{splits}","version":null}},"budget":{{"max_trials":{max_trials},"max_minutes":{max_minutes}}}}},"objectives":{{"{metric}":{weight}}},"hardware":{{"profile":"local","executor":"local"}},"n_trials":{{"ok":{ok},"failed":{failed},"pruned":{pruned}}},"best_trial_id":"{best_id}","pareto_trial_ids":["{best_id}"],"trials_file":"trials.jsonl"}}"#,
         seed = config.seed,
     );
     Ok(serde_json::from_str(&text)?)
@@ -1649,6 +1761,19 @@ mod budget_tests {
     use super::*;
 
     #[test]
+    fn svc_kernel_limit_uses_the_largest_class_pair_across_folds() {
+        let labels = Labels::Class {
+            y: [vec![2; 3621], vec![0; 3620], vec![1; 3000]].concat(),
+            names: vec!["a".into(), "b".into(), "c".into()],
+        };
+        // The longer fold fits exactly. The shorter one has an extra row in class 2.
+        let fits: Vec<_> = (1..10_241).collect();
+        let oversized: Vec<_> = (0..7242).collect();
+        assert_eq!(oversized_svc_pair(&labels, [fits.as_slice()].into_iter()), None);
+        assert_eq!(oversized_svc_pair(&labels, [fits.as_slice(), &oversized].into_iter()), Some(7241));
+    }
+
+    #[test]
     fn rf_trial_uses_sweep_memory_cap() {
         let data = Dataset {
             x: vec![0., 1., 2., 3.],
@@ -1701,7 +1826,7 @@ mod budget_tests {
         };
         for spec in [Spec::Mlp(4, 20, None), Spec::Lightgbm(4, 4, 1, None), Spec::Xgboost(4, 3, None)] {
             let trial = run_trial(&data, &spec, (0, 0), &folds, (Task::Classification, "accuracy", None), &mut cache, None);
-            let error = trial.error.unwrap();
+            let (_, error) = trial.error.unwrap();
             assert!(error.contains("single-class training fold"), "{error}");
             assert!(fit_rows(&spec, &data, &[0, 1, 2, 3], None, 0).is_ok());
         }
@@ -1888,6 +2013,52 @@ mod budget_tests {
             assert_eq!(result.stop_reason, Some(reason));
             assert_eq!(result.summary.as_ref().unwrap().search.budget.max_minutes, minutes);
             assert_eq!(ticks.get(), calls);
+        }
+    }
+
+    fn probability_config(metric: Option<&'static str>) -> SweepConfig {
+        SweepConfig {
+            task: Task::Classification,
+            families: vec![
+                Family::Ridge { alpha: vec![1.0] },
+                Family::Knn { n_neighbors: vec![1] },
+                Family::Prototype { metric: vec!["euclidean".into()] },
+                Family::LinearSvc { c: vec![1.0] },
+            ],
+            n_splits: 2,
+            max_trials: None,
+            time_budget: None,
+            max_minutes: None,
+            seed: 0,
+            folds: None,
+            metric,
+        }
+    }
+
+    #[test]
+    fn probability_heads_record_log_loss_only_when_metrics_are_full() {
+        let data = Dataset {
+            x: vec![-2.0, -1.5, -1.0, -0.5, 0.5, 1.0, 1.5, 2.0],
+            width: 1,
+            labels: Labels::Class {
+                y: vec![0, 0, 0, 0, 1, 1, 1, 1],
+                names: vec!["a".into(), "b".into()],
+            },
+        };
+        let full = Sweeper::new(probability_config(Some("accuracy"))).with_full_metrics().fit(&data).unwrap();
+        assert_eq!(full.trials.len(), 4);
+        for trial in &full.trials {
+            assert_eq!(trial.status, TrialStatus::Ok, "{:?}", trial.error);
+            let metrics = trial.cv_metrics.as_ref().unwrap();
+            for name in ["log_loss", "ece", "roc_auc"] {
+                assert!(metrics[name].is_finite(), "{name}");
+            }
+        }
+        let plain = Sweeper::new(probability_config(Some("accuracy"))).fit(&data).unwrap();
+        for trial in &plain.trials {
+            let metrics = trial.cv_metrics.as_ref().unwrap();
+            assert!(metrics.contains_key("accuracy"));
+            assert!(!metrics.contains_key("log_loss"));
         }
     }
 }

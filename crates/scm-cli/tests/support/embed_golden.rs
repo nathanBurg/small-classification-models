@@ -34,6 +34,7 @@ fn embed_tabular_and_fusion_match_python() {
                 device: "cpu",
                 cache: dir.to_str(),
                 batch_size: 2,
+                threads: None,
                 model_dir: None,
                 registry: Some(&registry),
                 json_mode: true,

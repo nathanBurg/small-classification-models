@@ -11,8 +11,7 @@ pub fn list(
     registry: Option<&Path>,
     json_mode: bool,
 ) -> Result<(), CliError> {
-    let path = crate::embed::registry_path(registry)?;
-    let specs = scm_encoders::load_registry(&path).map_err(crate::embed::core_err)?;
+    let specs = load_merged(registry)?;
     let want = modality.map(parse_modality).transpose()?;
     let mut rows = Vec::new();
     for spec in &specs {
@@ -74,8 +73,7 @@ pub fn pull(
     out: Option<&Path>,
     json_mode: bool,
 ) -> Result<(), CliError> {
-    let path = crate::embed::registry_path(registry)?;
-    let specs = scm_encoders::load_registry(&path).map_err(crate::embed::core_err)?;
+    let specs = load_merged(registry)?;
     let spec = scm_encoders::lookup_encoder(&specs, name)
         .map_err(crate::embed::core_err)?
         .clone();
@@ -111,6 +109,12 @@ pub fn pull(
     println!("files\t{}", written_count(&data));
     Ok(())
 }
+
+#[path = "encoders_hf.rs"]
+mod hf_spec;
+
+pub use hf_spec::add;
+pub(crate) use hf_spec::{load_merged, resolve_embed_encoder};
 
 fn absolute(path: &Path) -> String {
     std::fs::canonicalize(path)

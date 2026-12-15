@@ -3,6 +3,7 @@
 mod cache;
 mod doctor;
 mod embed;
+pub(crate) use embed::image as embed_image;
 mod encoders;
 mod evaluate;
 mod export;
@@ -101,6 +102,10 @@ enum Commands {
         #[arg(long, default_value_t = 32, value_parser = clap::value_parser!(u32).range(1..))]
         batch_size: u32,
 
+        /// Intra-op threads for bulk text embedding. Defaults to the available CPU count.
+        #[arg(long, value_parser = embed::parse_threads)]
+        threads: Option<u32>,
+
         /// Local directory with `{encoder}.onnx` and `tokenizer.json`
         #[arg(long)]
         model_dir: Option<std::path::PathBuf>,
@@ -158,9 +163,15 @@ enum Commands {
         /// JSON array of feature ops, fitted separately on each training fold
         #[arg(long)]
         feature_ops: Option<String>,
-        /// Objective alias or JSON mapping of signed weights
+        /// Objective preset or JSON mapping of signed weights
         #[arg(long)]
         optimize_for: Option<String>,
+        /// Binary cut on out-of-fold probabilities: `fpr<=0.02` or `precision>=0.9`
+        #[arg(long)]
+        threshold_target: Option<String>,
+        /// Segmentation features (default `patch`). `auto` compares all three by image-grouped CV.
+        #[arg(long, value_parser = ["patch", "filters", "filters+dinov2", "auto"])]
+        pixel_features: Option<String>,
     },
 
     /// Show the leaderboard from a sweep
@@ -174,16 +185,28 @@ enum Commands {
         /// Model directory, train output, or sweep directory
         model: String,
 
-        /// Embeddings directory, raw CSV/Parquet, or imported tabular dataset
+        /// Embeddings directory, raw CSV/Parquet, or imported tabular or text dataset
         data: String,
 
         /// Cap BLAS/OpenMP threads (1 to 1024)
         #[arg(long)]
         max_threads: Option<String>,
 
-        /// Measure batch-one tabular encoder and head latency
+        /// Measure batch-one encoder and head latency
         #[arg(long)]
         latency: bool,
+
+        /// Local ONNX directory (`{encoder}.onnx` and `tokenizer.json`)
+        #[arg(long)]
+        model_dir: Option<std::path::PathBuf>,
+
+        /// Embedding cache root. With no directory, use `SCM_CACHE_DIR` or `~/.cache/scm/embeddings`.
+        #[arg(long, num_args = 0..=1, default_missing_value = "")]
+        cache: Option<String>,
+
+        /// Encoder registry JSON. Defaults to `SCM_ENCODERS_JSON` or `contracts/encoders.json`.
+        #[arg(long)]
+        registry: Option<std::path::PathBuf>,
     },
 
     /// List, inspect, and remove registered models
@@ -352,6 +375,16 @@ enum EncodersCommands {
         /// Directory for pulled files. Default: `SCM_ENCODERS_DIR/<name>` or `~/.cache/scm/encoders/<name>`.
         #[arg(long)]
         out: Option<std::path::PathBuf>,
+    },
+
+    /// Resolve a Hugging Face encoder into the user registry
+    Add {
+        /// `hf:<repo_id>` or `hf:<repo_id>@<revision>`
+        spec: String,
+
+        /// User registry JSON. Default: `$SCM_HOME/encoders.json`.
+        #[arg(long)]
+        registry: Option<std::path::PathBuf>,
     },
 }
 
@@ -561,6 +594,7 @@ fn run_command(cmd: &Commands, json: bool, save: impl FnOnce(Value)) -> Result<(
         device,
         cache,
         batch_size,
+        threads,
         model_dir,
         registry,
     } = cmd
@@ -571,6 +605,7 @@ fn run_command(cmd: &Commands, json: bool, save: impl FnOnce(Value)) -> Result<(
             device,
             cache: cache.as_deref(),
             batch_size: *batch_size,
+            threads: *threads,
             model_dir: model_dir.as_deref(),
             registry: registry.as_deref(),
             json_mode: json,
@@ -599,6 +634,12 @@ fn run_command(cmd: &Commands, json: bool, save: impl FnOnce(Value)) -> Result<(
     } = cmd
     {
         return encoders::pull(name, registry.as_deref(), out.as_deref(), json);
+    }
+    if let Commands::Encoders {
+        command: EncodersCommands::Add { spec, registry },
+    } = cmd
+    {
+        return encoders::add(spec, registry.as_deref(), json);
     }
     if let Commands::Cache { command } = cmd {
         return match command {
@@ -671,6 +712,8 @@ fn run_command(cmd: &Commands, json: bool, save: impl FnOnce(Value)) -> Result<(
             split,
             feature_ops,
             optimize_for,
+            threshold_target,
+            pixel_features,
         } => {
             let job_id = format!("sweep-{preset}");
             let progress = |done, total| progress::emit(json, &job_id, "sweep", done, total, None);
@@ -698,11 +741,13 @@ fn run_command(cmd: &Commands, json: bool, save: impl FnOnce(Value)) -> Result<(
                         .as_deref()
                         .map(leaderboard_cmd::parse_objectives)
                         .transpose()?,
+                    threshold_target: threshold_target.as_deref(),
                 },
                 embeddings.as_deref(),
                 right_embeddings.as_deref(),
                 split.as_deref(),
                 json,
+                pixel_features.as_deref(),
             )
             .map(save);
         }
@@ -712,8 +757,23 @@ fn run_command(cmd: &Commands, json: bool, save: impl FnOnce(Value)) -> Result<(
             data,
             max_threads,
             latency,
+            model_dir,
+            cache,
+            registry,
         } => {
-            return evaluate::run(model, data, max_threads.as_deref(), *latency, json).map(save);
+            return evaluate::run(
+                model,
+                data,
+                evaluate::Run {
+                    threads: max_threads.as_deref(),
+                    latency: *latency,
+                    model_dir: model_dir.as_deref(),
+                    cache: cache.as_deref(),
+                    registry: registry.as_deref(),
+                    json_mode: json,
+                },
+            )
+            .map(save);
         }
         Commands::LearningCurve(args) => return learning_curve::run(args, json).map(save),
         Commands::Retrain(args) => return retrain::run(args, json).map(save),
@@ -761,6 +821,7 @@ fn run_command(cmd: &Commands, json: bool, save: impl FnOnce(Value)) -> Result<(
         Commands::Encoders { command } => match command {
             EncodersCommands::List { .. } => "encoders list",
             EncodersCommands::Pull { .. } => "encoders pull",
+            EncodersCommands::Add { .. } => "encoders add",
         },
         Commands::Cache { command } => match command {
             CacheCommands::Stats => "cache stats",

@@ -19,7 +19,7 @@ pub use rank::ranking_metrics;
 pub use regress::regression_metrics;
 pub use regress::similarity_metrics;
 use scm_core::Result;
-pub use segment::segmentation_metrics;
+pub use segment::{BOUNDARY_TOLERANCE, boundary_f1, segmentation_metrics};
 
 pub fn accuracy(y_true: &[i32], y_pred: &[i32]) -> Result<f64> {
     classify::accuracy(y_true, y_pred)

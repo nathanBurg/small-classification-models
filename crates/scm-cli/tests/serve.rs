@@ -88,7 +88,7 @@ fn serves_one_model() {
     check_error(unsupported.clone(), 501, "NOT_IMPLEMENTED");
     assert_eq!(
         unsupported.1["error"]["message"],
-        "tabular encoders are not available in Rust yet; pass --cache with embeddings from Python scm embed"
+        "this model has no fitted tabular encoder; pass an embeddings directory with data.csv"
     );
 
     let oversized = format!("101\r\n{}\r\n0\r\n\r\n", " ".repeat(257));

@@ -31,13 +31,40 @@ scm predict --model ./run/model --cache ~/.cache/scm/embeddings --out masks
 - `scm embed` stores one flattened patch grid per image in the embedding cache
   (`SCM_CACHE_DIR`, otherwise `~/.cache/scm/embeddings`) and a label row per image.
 - `scm sweep` uses image-grouped folds, so all patches of one image stay in the same fold,
-  and ranks trials by mean IoU (`--optimize-for miou` is the only objective). It writes
+  and ranks trials by mean IoU by default (`--optimize-for miou`; `pixel_accuracy` and
+  `mean_class_accuracy` are also accepted). It writes
   `run/sweep/` and `run/model/`.
 - `scm predict` writes `masks/masks/<id>.png` (8-bit grayscale, original image size, pixel
   value = original class index) and `masks/predictions.json` with per-image class fractions.
   To score images that were not in the sweep, embed them (any dataset folder works) and
   pass `--keys FILE` with their `content_sha256` values. See the
   [CLI guide](cli.md#segmentation-masks) for the exact `--out` rules.
+
+## Pixel features
+
+The default feature set is `patch`: one row per cell of the encoder's patch grid. `--pixel-features` switches to per-pixel features.
+
+### Thin structures
+
+A membrane one to three pixels wide can disappear when the majority class labels a whole patch. `--pixel-features filters` trains the same head on per-pixel features. Each pixel has 14 features computed from Rec. 601 luminance (`0.299 R + 0.587 G + 0.114 B`). The bank starts with intensity in `[0, 1]`, followed by Gaussian, σ²-scaled LoG, and σ-scaled gradient magnitude at σ = 1, 2, 4, then both Hessian eigenvalues λ1 ≤ λ2 multiplied by σ² at σ = 1 and 2.
+
+Kernels are analytic Gaussians truncated at `round(3σ)` (radii 3, 6, 12). The Gaussian sums to 1 and second derivatives are shifted to sum to 0, so a constant image has zero LoG, gradient, and Hessian. Borders use reflect padding and do not repeat the edge sample. The bank is single-threaded `f64`. Omit the flag, or pass `--pixel-features patch`, to keep the embedding grid. Training samples non-ignore pixels from `--seed`, at most 4,096 per image and 20,000 overall, balanced across classes when the cap drops rows. The choice is stored in `head.params.pixel_features` and `train.json`. `scm sweep DATASET --pixel-features filters --out run` then `scm predict --model run/model --out masks image.png`.
+
+### Choosing features
+
+`--pixel-features filters+dinov2` uses the same sampled pixels and caps as `filters`. Each row starts with the 14 filter values and ends with all DINOv2 patch channels in cache order. SCM bilinearly interpolates the grid at each original pixel center, with edge clamping and `align_corners=false`. Both pixel modes check the source image and mask hashes and exclude label 255.
+
+```sh
+scm embed DATASET --encoder dinov2-small
+scm sweep DATASET --pixel-features filters+dinov2 --out run
+scm predict --model run/model --cache --out masks image.png
+```
+
+Prediction recomputes filters from each file and looks up its grid by content hash. Use an already embedded image. Keys alone cannot supply the filter channels.
+
+`--pixel-features auto` tries `patch`, `filters`, and `filters+dinov2` in that order with the same held-out images and the requested trial and time limits per feature set. The highest mean fold score wins, with ties going to the first set. Use `--optimize-for miou` (default), `pixel_accuracy`, or `mean_class_accuracy`. Patch trials score majority labels on the grid. Pixel trials score the same sampled pixels. Trial IDs identify the feature set. The winner appears as `pixel_features` in `sweep/sweep.json` and `train.json`, and as `head.params.pixel_features` in `model/manifest.json`. Use the winning mode's prediction inputs.
+
+Boundary F1 measures the refit head on training images and does not affect selection. A class boundary pixel has a 4-connected neighbor of a different class. Ignore index 255 is neither a boundary nor a neighbor. Both pixel modes clear predictions on ignored pixels before scoring. A match is Chebyshev distance 2 (pixels for pixel modes, patches for `patch`), in both directions. The score is the unweighted mean of per-class F1 over classes that have a ground-truth boundary.
 
 ## Example: Oxford-IIIT Pet foreground / background
 

@@ -243,6 +243,22 @@
       },
       "additionalProperties": false
     },
+    "DecisionThreshold": {
+      "type": "object",
+      "description": "Binary operating point chosen on the winner's out-of-fold positive-class probabilities",
+      "required": ["target", "positive_class", "met"],
+      "properties": {
+        "target": {"type": "string"},
+        "positive_class": {"type": "string"},
+        "met": {"type": "boolean"},
+        "threshold": {"type": "number"},
+        "precision": {"type": "number"},
+        "recall": {"type": "number"},
+        "fpr": {"type": "number"},
+        "note": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
     "HeadConfig": {
       "type": "object",
       "required": [
@@ -310,6 +326,9 @@
             }
           },
           "additionalProperties": false
+        },
+        "decision_threshold": {
+          "$ref": "#/$defs/DecisionThreshold"
         },
         "kernel_svm_tensors": {
           "type": "object",

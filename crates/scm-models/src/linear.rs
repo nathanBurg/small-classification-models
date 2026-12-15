@@ -54,7 +54,8 @@ pub fn predict(
         return Err(shape("coef rows do not match params.classes"));
     }
     let labels = scores.iter().map(|row| classes[pick(row, binary)].clone()).collect();
-    let probabilities = (family == "logreg").then(|| probs(&scores, binary));
+    // Ridge and linear SVC margins use the same sigmoid or softmax as logreg.
+    let probabilities = matches!(family, "logreg" | "ridge" | "linear_svc").then(|| probs(&scores, binary));
     Ok(PredictionBatch {
         labels,
         scores,
@@ -84,7 +85,12 @@ pub(crate) fn argmax(row: &[f64]) -> usize {
         .fold(0, |best, (index, value)| if *value > row[best] { index } else { best })
 }
 
-pub(crate) fn probs(scores: &[Vec<f64>], binary: bool) -> Vec<Vec<f64>> {
+/// Class probabilities from decision scores.
+///
+/// A binary row is one margin. Its probabilities are the logistic sigmoid of
+/// that margin and its complement, in class order. A multiclass row is one
+/// logit per class and uses [`softmax`].
+pub fn probs(scores: &[Vec<f64>], binary: bool) -> Vec<Vec<f64>> {
     scores
         .iter()
         .map(|row| {

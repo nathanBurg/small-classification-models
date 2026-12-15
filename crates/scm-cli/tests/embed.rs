@@ -12,8 +12,20 @@ fn embed_help_lists_cache_and_model_dir() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("--model-dir"));
     assert!(text.contains("--batch-size"));
+    assert!(text.contains("--threads"));
     assert!(text.contains("--cache"));
     assert!(text.contains("--registry"));
+}
+
+#[test]
+fn embed_threads_must_be_at_least_one() {
+    let output = Command::new(env!("CARGO_BIN_EXE_scm"))
+        .args(["embed", "--threads", "0", "dataset"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("--threads must be an integer >= 1"), "{text}");
 }
 
 #[cfg(not(all(feature = "ort", not(windows))))]

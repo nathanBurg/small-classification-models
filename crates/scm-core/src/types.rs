@@ -547,8 +547,31 @@ pub struct HeadConfig {
     pub calibration: Option<CalibrationConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kernel_svm_tensors: Option<KernelSvmTensors>,
+    /// Operating point chosen on out-of-fold probabilities. Absent on older artifacts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_threshold: Option<DecisionThreshold>,
     pub file: String,
     pub sha256: String,
+}
+
+/// A binary cut on the positive-class probability, chosen from out-of-fold predictions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionThreshold {
+    pub target: String,
+    pub positive_class: String,
+    pub met: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precision: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fpr: Option<f64>,
+    /// Present when no cut meets `target`. Predict then keeps the default labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -986,6 +1009,16 @@ pub struct SweepTrialCounts {
     pub pruned: u32,
 }
 
+/// Concrete segmentation features selected for a fitted head.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PixelFeatures {
+    Patch,
+    Filters,
+    #[serde(rename = "filters+dinov2")]
+    FiltersDinov2,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SweepSummary {
@@ -1002,6 +1035,12 @@ pub struct SweepSummary {
     pub best_trial_id: String,
     pub pareto_trial_ids: Vec<String>,
     pub trials_file: String,
+    /// Resolved feature set for segmentation searches. Older patch runs omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pixel_features: Option<PixelFeatures>,
+    /// Winner's out-of-fold operating point. Absent when the sweep did not ask for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_threshold: Option<DecisionThreshold>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

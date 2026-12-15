@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0 - 2026-12-15
+### Added
+- Bring your own Hugging Face encoders: `scm encoders add hf:<org>/<model>[@revision]` resolves a Hub snapshot, pins its commit and file hashes in `$SCM_HOME/encoders.json` (or `--registry`), and `scm embed --encoder hf:<org>/<model>` uses it. Text: sentence-transformers repos with an ONNX export, mean or CLS pooling, and optional L2 normalization. Images: ViT, DINOv2/v3 and SigLIP/SigLIP2 single-input ONNX vision towers, with preprocessing and pooling detected from the repo. Repos without an ONNX export exit 5 with export guidance.
+- Probability objectives: `--optimize-for log_loss`, `roc_auc` and `ece`. Ridge and `linear_svc` heads now return probabilities (sigmoid or softmax of their margins) in cross-validation and in `scm predict`.
+- Decision thresholds: binary sweeps can pick a threshold at a target false-positive rate or precision (`--threshold-target fpr<=0.02` or `precision>=0.9`) from out-of-fold probabilities. The threshold is stored as an optional field in `sweep.json` and the model manifest, and `scm predict` labels with it when the target was met.
+- `scm evaluate MODEL DATA` scores imported text datasets, reusing the embedding cache, and `--latency` reports encoder and head p50/p95 timings.
+- Segmentation pixel features for thin structures: `--pixel-features filters` trains on a fixed 14-channel per-pixel filter bank, `filters+dinov2` adds bilinearly upsampled DINOv2 patch features, and `auto` picks among `patch`, `filters` and `filters+dinov2` by held-out score. Segmentation sweeps also accept `--optimize-for pixel_accuracy` and `mean_class_accuracy`, and report boundary F1. See docs/segmentation.md.
+
+### Changed
+- Bulk text `scm embed` is faster: ONNX intra-op threads (default: available CPUs, override with `--threads N`) and length-sorted batching. The summary and `--json` output include `items_per_second`.
+
+### Fixed
+- Hugging Face image encoders whose ONNX output names do not match the encoder schema are rejected at `scm encoders add` instead of being registered.
+- Classification sweeps prune SVC above the kernel-cache row limit instead of failing; `scm predict --model` accepts run and sweep directories.
+
+### Security
+- Hub downloads send `HF_TOKEN` only to the original scheme and host; a cross-origin redirect drops the token, and URLs that embed the token are refused.
+
 ## 0.2.0 - 2026-12-12
 ### Added
 - Segmentation preview: `scm dataset import --task segmentation`, patch-grid `scm embed`, `scm sweep` with image-grouped folds and mIoU ranking, and `scm predict --out` mask PNGs. See docs/segmentation.md.

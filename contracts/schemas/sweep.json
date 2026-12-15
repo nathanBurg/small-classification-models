@@ -164,6 +164,13 @@
     },
     "trials_file": {
       "type": "string"
+    },
+    "pixel_features": {
+      "type": "string",
+      "enum": ["patch", "filters", "filters+dinov2"]
+    },
+    "decision_threshold": {
+      "$ref": "model_manifest.json#/$defs/DecisionThreshold"
     }
   },
   "additionalProperties": false

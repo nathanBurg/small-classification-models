@@ -35,6 +35,8 @@ pub struct Args<'a> {
     pub feature_ops: Option<&'a str>,
     /// When omitted, keep the historical single-axis CLI ranking.
     pub objectives: Option<crate::ObjectiveSpec>,
+    /// `fpr<=NUMBER` or `precision>=NUMBER` for a binary sweep.
+    pub threshold_target: Option<&'a str>,
 }
 
 pub(crate) fn err(code: &str, message: impl Into<String>) -> CliError {
@@ -204,6 +206,13 @@ fn run_pipeline(
         return Err(err("NOT_IMPLEMENTED", "Rust scm sweep reads a tabular data.csv, not a raw modality").with_hint("Run scm embed first"));
     };
     let (task, names, targets) = resolve_task(asked, &table, source)?;
+    let threshold_target = match args.threshold_target {
+        Some(text) => Some(crate::threshold::parse(text).map_err(|message| err("INVALID_INPUT", message))?),
+        None => None,
+    };
+    if threshold_target.is_some() && (task != Task::Classification || names.len() != 2) {
+        return Err(err("INVALID_INPUT", "threshold target requires binary classification"));
+    }
     let pair_width = table.pair_width;
     let strategy = crate::split_name(task);
     let metric = if task == Task::Classification { "accuracy" } else { crate::primary(task).map_err(lift)? };
@@ -355,6 +364,7 @@ fn run_pipeline(
         leaderboard,
         stop_reason: stop,
         trial_specs,
+        folds,
         ..
     } = fitted
     else {
@@ -417,6 +427,23 @@ fn run_pipeline(
     })?;
     summary.best_trial_id = best.clone();
     summary.pareto_trial_ids = rows.iter().filter(|row| flag(row, "pareto")).filter_map(|row| owned(row, "trial_id")).collect();
+    if let Some(target) = &threshold_target {
+        let scored = crate::out_of_fold_positive(&data, &trials, &trial_specs, &folds, &best).map_err(lift)?;
+        let selected = crate::threshold::select(&scored, target).map_err(|message| err("TRAIN_FAILED", message))?;
+        let Labels::Class { names, .. } = &data.labels else {
+            return Err(err("INVALID_INPUT", "threshold target requires binary classification"));
+        };
+        summary.decision_threshold = Some(scm_core::DecisionThreshold {
+            target: target.text.clone(),
+            positive_class: names.get(1).cloned().ok_or_else(|| err("INVALID_INPUT", "threshold target requires binary classification"))?,
+            met: selected.met,
+            threshold: selected.threshold,
+            precision: selected.precision,
+            recall: selected.recall,
+            fpr: selected.fpr,
+            note: (!selected.met).then(|| format!("no threshold meets {} on the winner's out-of-fold probabilities", target.text)),
+        });
+    }
     scm_core::durable::atomic_replace_text(&sweep_json, &crate::objectives::summary_json(&summary, &weights).map_err(lift)?).map_err(|error| err("TRAIN_FAILED", error.to_string()))?;
     if cancelled {
         return Err(interrupted());
@@ -437,7 +464,11 @@ fn run_pipeline(
     let features = features.as_ref().map(|pipeline| (pipeline, data.width));
     let task_spec = Some(&summary.task);
     let (encoder_ref, files) = encoder_ref.map_or((None, Vec::new()), |(fitted, files)| (Some(fitted), files));
-    let patch = |manifest: &mut _| patch_manifest(manifest, &encoder, &modality, &best, encoder_ref);
+    let decision_threshold = summary.decision_threshold.clone();
+    let patch = |manifest: &mut scm_core::ModelManifest| {
+        patch_manifest(manifest, &encoder, &modality, &best, encoder_ref);
+        manifest.head.decision_threshold.clone_from(&decision_threshold);
+    };
     scm_models::write_artifact_with(&model_dir, &files, patch, |dir| write_head(dir, &head, &stamp, features, task_spec, pair_width)).map_err(|error| err("TRAIN_FAILED", error.to_string()))?;
     if let Some(stop) = stop {
         marker["stop_reason"] = json!(stop);
@@ -490,6 +521,9 @@ fn run_pipeline(
     if let Some(stop) = stop {
         data["stop_reason"] = json!(stop);
     }
+    if let Some(cut) = &summary.decision_threshold {
+        data["decision_threshold"] = serde_json::to_value(cut).map_err(internal)?;
+    }
     if json_mode {
         let mut envelope = json!({"success": true, "data": redactor.data(data.clone(), true)});
         if !warnings.is_empty() {
@@ -504,6 +538,19 @@ fn run_pipeline(
         }
         println!("sweep.json: {}", redactor.text(&sweep_json.to_string_lossy(), true));
         println!("model: {}", redactor.text(&model_dir.to_string_lossy(), true));
+        if let Some(cut) = &summary.decision_threshold {
+            match &cut.note {
+                Some(note) => println!("{note}"),
+                None => println!(
+                    "threshold {} meets {} (precision {}, recall {}, fpr {})",
+                    show_metric(cut.threshold),
+                    cut.target,
+                    show_metric(cut.precision),
+                    show_metric(cut.recall),
+                    show_metric(cut.fpr),
+                ),
+            }
+        }
         for warning in warnings {
             eprintln!("warning: {warning}");
         }
@@ -1127,6 +1174,10 @@ fn flag(row: &[(String, Value)], key: &str) -> bool {
 
 fn owned(row: &[(String, Value)], key: &str) -> Option<String> {
     slot(row, key).and_then(Value::as_str).map(str::to_string)
+}
+
+fn show_metric(value: Option<f64>) -> String {
+    value.map_or_else(|| "undefined".into(), |value| value.to_string())
 }
 
 fn show(row: &[(String, Value)], key: &str) -> String {

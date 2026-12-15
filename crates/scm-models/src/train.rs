@@ -361,6 +361,7 @@ pub(crate) fn manifest(
             output: None,
             calibration: None,
             kernel_svm_tensors: None,
+            decision_threshold: None,
             file: "head.safetensors".into(),
             sha256: "0".repeat(64),
         },

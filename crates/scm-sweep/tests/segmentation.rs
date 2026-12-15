@@ -261,6 +261,27 @@ fn dinov3_geometry_and_training_sampling() {
 }
 
 #[test]
+fn filters_subsample_keeps_more_than_64_pixels() {
+    let n = 80;
+    let (gray, mask) = (vec![0.2; n * n], vec![1u8; n * n]);
+    let table = pixel_table(
+        &[PixelSource {
+            id: "a",
+            gray: &gray,
+            mask: &mask,
+            width: n,
+            height: n,
+        }],
+        vec![1],
+        vec!["m".into()],
+        1,
+    )
+    .unwrap();
+    let rows: Vec<_> = (0..table.y.len()).collect();
+    assert_eq!(subsample_train(&table, &rows, 1, 0).len(), MAX_PIXELS_PER_IMAGE);
+}
+
+#[test]
 fn rejects_inconsistent_sidecars_and_cache_rows() {
     let fixture = Fixture::new(2, 2, 14);
     for key in ["items_sha256", "dataset_version"] {
@@ -384,6 +405,9 @@ fn segmentation_sweep_scores_original_indices_and_ranks_by_miou() {
             assert_eq!(trial.cv_metrics_n_folds.as_ref().unwrap()[name], folds.len() as u32);
         }
         assert!(!metrics.contains_key("iou_1"));
+        let mut keys: Vec<_> = metrics.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["iou_0", "iou_2", "iou_5", "mean_class_accuracy", "miou", "pixel_accuracy"]);
     }
     let winner = &result.leaderboard[0];
     let mut scores: Vec<_> = result.trials.iter().map(|trial| trial.cv_metrics.as_ref().unwrap()["miou"]).collect();
@@ -504,6 +528,7 @@ fn segmentation_sweep_excludes_svc_when_refit_rows_exceed_kernel_cache() {
         max_memory: None,
         feature_ops: None,
         objectives: None,
+        threshold_target: None,
     };
     let all: Vec<_> = (0..rows).collect();
     assert!(subsample_train(&table, &all, 12, 2).len() > SVC_KERNEL_MAX_ROWS);

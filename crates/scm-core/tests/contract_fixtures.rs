@@ -597,6 +597,22 @@ fn metrics_json_loads_in_serde() {
 }
 
 #[test]
+fn sweep_records_only_resolved_pixel_features() {
+    let mut value = load("fixtures/valid/sweep.json");
+    value["task"] = load("fixtures/valid/dataset_spec_segmentation.json")["task"].clone();
+    for mode in ["patch", "filters", "filters+dinov2"] {
+        value["pixel_features"] = Value::from(mode);
+        let summary: SweepSummary = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(summary).unwrap()["pixel_features"],
+            mode
+        );
+    }
+    value["pixel_features"] = Value::from("auto");
+    assert!(serde_json::from_value::<SweepSummary>(value).is_err());
+}
+
+#[test]
 fn invalid_trial_status_is_rejected() {
     let value = load("fixtures/invalid/trial_result_invalid_status.json");
     let parsed = serde_json::from_value::<TrialResult>(value);

@@ -6,7 +6,7 @@ use std::{
 };
 
 use ndarray::Array2;
-use scm_encoders::{load_encoder, load_registry, lookup_encoder};
+use scm_encoders::{load_encoder, load_registry, load_text_encoder, lookup_encoder};
 use serde_json::{Value, json};
 
 fn check_tokens(actual: &Array2<i64>, expected: Value, pad: i64, encoder: &str, tensor: &str) {
@@ -109,4 +109,48 @@ fn minilm_l6_g4() {
 #[test]
 fn e5_small_v2_g4() {
     check_g4("e5-small-v2", "SCM_E5_SMALL_V2_DIR");
+}
+
+#[test]
+fn mixed_length_records_ms_per_item() {
+    let Some(model_dir) = env::var_os("SCM_MINILM_L6_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+    else {
+        eprintln!("SKIP mixed-length ms/item: SCM_MINILM_L6_DIR is unset");
+        return;
+    };
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let registry = load_registry(&repo.join("contracts/encoders.json")).unwrap();
+    let spec = lookup_encoder(&registry, "minilm-l6").unwrap();
+    let texts: Vec<String> = (0..64)
+        .map(|index| {
+            if index % 32 == 0 {
+                format!("long {index} {}", "word ".repeat(120))
+            } else {
+                format!("short {index} alpha beta gamma delta")
+            }
+        })
+        .collect();
+    let views: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let threads = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1);
+    let mut encoder = load_text_encoder(spec, &model_dir, threads).unwrap();
+    let lengths = encoder.token_lengths(&views).unwrap();
+    let mut order: Vec<usize> = (0..views.len()).collect();
+    order.sort_by_key(|&index| lengths[index]);
+    let ordered: Vec<&str> = order.iter().map(|&index| views[index]).collect();
+    let started = std::time::Instant::now();
+    for chunk in ordered.chunks(32) {
+        let rows = encoder.embed_batch(chunk).unwrap();
+        assert_eq!(rows.nrows(), chunk.len());
+        assert!(rows.iter().all(|value| value.is_finite()));
+    }
+    let ms = started.elapsed().as_secs_f64() * 1000.0 / texts.len() as f64;
+    println!(
+        "mixed-length ms/item={ms:.4} items={} threads={threads} batch=32",
+        texts.len()
+    );
+    assert!(ms.is_finite() && ms > 0.0, "{ms}");
 }

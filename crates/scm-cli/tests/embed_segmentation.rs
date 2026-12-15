@@ -565,14 +565,11 @@ mod ort {
 }
 
 // Seed the same grid and label sidecars as embed, even on the stub backend.
-#[test]
-fn sweep_then_predict_original_index_masks() {
+fn seed_grid(root: &Path, membrane: bool) -> (String, String, Vec<Value>) {
     use scm_core::content_hash_bytes;
     use scm_models::segment::{configure_encoder, encode_png};
     use serde_json::json;
 
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
     let cache = root.join("cache");
     let src = root.join("src");
     for dir in ["images/nested", "masks/nested"] {
@@ -582,13 +579,37 @@ fn sweep_then_predict_original_index_masks() {
     fs::write(src.join("classes.json"), classes.to_string()).unwrap();
     let mut items = Vec::new();
     let mut dimensions = json!({});
-    let images = [("a", 8, 5), ("nested/b", 10, 7)];
+    let images = if membrane {
+        [("a", 16, 16), ("nested/b", 16, 16)]
+    } else {
+        PATCH_IMAGES
+    };
+    let mut patch_labels = Vec::new();
     for (id, w, h) in images {
-        let labels: Vec<_> = (0..w * h)
-            .map(|i| if i % w < w / 2 { 2 } else { 10 })
-            .collect();
+        let line = if id == "a" { 5 } else { 10 };
+        let label = |i, width| {
+            if membrane {
+                if i == 0 {
+                    255
+                } else if i / width == line {
+                    10
+                } else {
+                    2
+                }
+            } else if i % width < width / 2 {
+                2
+            } else {
+                10
+            }
+        };
+        let labels: Vec<_> = (0..w * h).map(|i| label(i, w)).collect();
+        patch_labels.extend((0..256).map(|i| label(i, 16)));
         let mask = encode_png(w, h, &labels).unwrap();
-        let bytes = encode_png(w, h, &vec![90; (w * h) as usize]).unwrap();
+        let gray: Vec<_> = labels
+            .iter()
+            .map(|&p| if membrane && p == 10 { 245 } else { 90 })
+            .collect();
+        let bytes = encode_png(w, h, &gray).unwrap();
         let key = content_hash_bytes(&bytes);
         dimensions[&key] = json!([w, h]);
         items.push(
@@ -627,12 +648,12 @@ fn sweep_then_predict_original_index_masks() {
     header.resize(header.len().next_multiple_of(8), b' ');
     let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
     bytes.extend(header);
-    bytes.extend((0..512).map(|i| if i % 16 < 8 { 2 } else { 10 }));
+    bytes.extend(patch_labels);
     bytes.extend(1f32.to_le_bytes().repeat(512));
     fs::write(sidecar.join("labels.safetensors"), bytes).unwrap();
     // Positive margins on both sides without the fitted z-score transform.
     let row: Vec<_> = (0..256)
-        .map(|i| if i % 16 < 8 { 90.0 } else { 100.0 })
+        .map(|i| if membrane || i % 16 < 8 { 90.0 } else { 100.0 })
         .collect();
     let rows: Vec<_> = items
         .iter()
@@ -649,6 +670,22 @@ fn sweep_then_predict_original_index_masks() {
         .put_many(&rows, &put)
         .unwrap();
 
+    (fp, version, items)
+}
+
+const PATCH_IMAGES: [(&str, u32, u32); 2] = [("a", 8, 5), ("nested/b", 10, 7)];
+
+#[test]
+fn sweep_then_predict_original_index_masks() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let (fp, version, items) = seed_grid(root, false);
+    let cache = root.join("cache");
+    let src = root.join("src");
+    let dataset = root.join("dataset");
+    let images = PATCH_IMAGES;
+    let classes = json!({"2":"background", "10":"foreground"});
     let out = root.join("out");
     let args = [
         "sweep",
@@ -913,4 +950,148 @@ fn sweep_then_predict_original_index_masks() {
     fs::write(manifest, bad.to_string()).unwrap();
     let err = predict("bad", &[], 5);
     assert!(err["error"]["message"].as_str().unwrap().contains("255"));
+}
+
+fn sweep_features(root: &Path, dest: &str, extra: &[&str]) -> Value {
+    let ds = root.join("dataset");
+    let out = root.join(dest);
+    let mut args = vec![
+        "sweep",
+        ds.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--folds=2",
+        "--max-trials=1",
+        "--feature-ops",
+        r#"[{"op":"zscore"}]"#,
+    ];
+    args.extend_from_slice(extra);
+    run_with_cache(&args, 0, Some(&root.join("cache")))["data"].clone()
+}
+
+#[test]
+fn omitted_features_match_patch_bytes_and_combined_predicts_from_cache() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    seed_grid(root, false);
+    let image = root.join("src/images/a.png");
+    for (dest, extra) in [
+        ("default", &[][..]),
+        ("patch", &["--pixel-features=patch"]),
+        ("joined", &["--pixel-features=filters+dinov2"]),
+    ] {
+        let data = sweep_features(root, dest, extra);
+        let out = root.join(dest);
+        let model = out.join("model");
+        let manifest = scm_models::verify_artifact(&model).unwrap();
+        assert_eq!(
+            manifest.head.params["pixel_features"],
+            data["pixel_features"]
+        );
+        let masks = out.join("predictions");
+        run_with_cache(
+            &[
+                "predict",
+                "--model",
+                model.to_str().unwrap(),
+                "--cache",
+                "--out",
+                masks.to_str().unwrap(),
+                image.to_str().unwrap(),
+            ],
+            0,
+            Some(&root.join("cache")),
+        );
+        let png = fs::read(masks.join("masks/a.png")).unwrap();
+        // The image is constant. Only the DINOv2 channel separates the two halves.
+        assert_eq!(
+            scm_models::segment::read_mask(&png).unwrap().2,
+            [2, 2, 2, 2, 10, 10, 10, 10].repeat(5)
+        );
+        if dest == "joined" {
+            assert_eq!(manifest.encoders[0].dim, 15);
+            assert_eq!(data["pixel_features"], "filters+dinov2");
+            assert_eq!(manifest.dataset.n_train, 110);
+        }
+    }
+    // Trial metric maps have randomized key order across CLI processes.
+    let trial = |dir: &str| {
+        serde_json::from_slice::<Value>(
+            &fs::read(root.join(dir).join("sweep/trials.jsonl")).unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(trial("default"), trial("patch"));
+    for file in [
+        "model/head.safetensors",
+        "model/features.safetensors",
+        "train.json",
+        "predictions/masks/a.png",
+    ] {
+        assert_eq!(
+            fs::read(root.join("default").join(file)).unwrap(),
+            fs::read(root.join("patch").join(file)).unwrap(),
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn auto_prefers_pixel_filters_over_constant_patches_on_thin_membranes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    seed_grid(root, true);
+    let data = sweep_features(
+        root,
+        "out",
+        &["--pixel-features=auto", "--optimize-for=miou"],
+    );
+    let out = root.join("out");
+    let read =
+        |name: &str| serde_json::from_slice::<Value>(&fs::read(out.join(name)).unwrap()).unwrap();
+    let sweep = read("sweep/sweep.json");
+    assert_eq!(sweep["dataset"]["n_train"], 510);
+    assert_eq!(sweep["n_trials"]["ok"], 3);
+    assert_eq!(data["pixel_features"], "filters");
+    assert_eq!(sweep["pixel_features"], "filters");
+    assert_eq!(
+        read("model/manifest.json")["head"]["params"]["pixel_features"],
+        "filters"
+    );
+    assert_eq!(read("train.json")["pixel_features"], "filters");
+    let rows = data["rows"].as_array().unwrap();
+    assert_eq!(rows[0]["trial_id"], sweep["best_trial_id"]);
+    assert_eq!(rows[0]["miou"], 1.0);
+    assert_eq!(rows[2]["trial_id"], "patch-t-0000");
+    assert!(rows[2]["miou"].as_f64().unwrap() < 0.5);
+    let again = run(&["leaderboard", out.join("sweep").to_str().unwrap()], 0);
+    assert_eq!(again["data"]["rows"], data["rows"]);
+    #[cfg(all(feature = "ort", not(windows)))]
+    sweep_schema::validate_artifacts(&out.join("sweep"));
+
+    let alternate = sweep_features(
+        root,
+        "accuracy",
+        &["--pixel-features=auto", "--optimize-for=pixel_accuracy"],
+    );
+    assert_eq!(alternate["primary_metric"], "pixel_accuracy");
+    assert_eq!(alternate["pixel_features"], "filters");
+    assert!(alternate["rows"][2]["primary"].as_f64().unwrap() > 0.9);
+
+    fs::write(root.join("src/images/a.png"), png(80)).unwrap();
+    let err = run_with_cache(
+        &[
+            "sweep",
+            root.join("dataset").to_str().unwrap(),
+            "--pixel-features=filters+dinov2",
+        ],
+        5,
+        Some(&root.join("cache")),
+    );
+    assert!(
+        err["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("content_sha256")
+    );
 }

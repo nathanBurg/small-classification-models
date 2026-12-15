@@ -1,4 +1,6 @@
-//! `scm evaluate` scores an artifact on embeddings or raw tabular data.
+//! `scm evaluate` scores an artifact on embeddings, raw tabular data, or imported text.
+#[path = "evaluate_text.rs"]
+mod text;
 
 use scm_core::CliError;
 use scm_core::types::TaskType;
@@ -34,13 +36,24 @@ impl Drop for Threads {
     }
 }
 
-pub fn run(
-    model: &str,
-    data: &str,
-    threads: Option<&str>,
-    latency: bool,
-    json_mode: bool,
-) -> Result<Value, CliError> {
+pub struct Run<'a> {
+    pub threads: Option<&'a str>,
+    pub latency: bool,
+    pub model_dir: Option<&'a Path>,
+    pub cache: Option<&'a str>,
+    pub registry: Option<&'a Path>,
+    pub json_mode: bool,
+}
+
+pub fn run(model: &str, data: &str, opts: Run<'_>) -> Result<Value, CliError> {
+    let Run {
+        threads,
+        latency,
+        model_dir: encoder_dir,
+        cache,
+        registry,
+        json_mode,
+    } = opts;
     let _threads = limit(threads.or(latency.then_some("1")))?;
     let model_dir = resolve(Path::new(model))?;
     let loaded = Model::load(&model_dir).map_err(model_err)?;
@@ -60,11 +73,30 @@ pub fn run(
     }
     let csv = dataset.join("data.csv");
     let task = loaded.manifest.task.task_type.name();
-    let (table, raw, embedded) = if csv.is_file() {
+    let (table, raw, embedded, skipped, mut probe) = if csv.is_file() {
         if latency {
-            return Err(invalid("--latency requires raw tabular data"));
+            return Err(invalid(
+                "--latency requires raw tabular data or an imported text dataset",
+            ));
         }
-        (read_table(&csv)?, Vec::new(), 0)
+        (read_table(&csv)?, Vec::new(), 0, 0, None)
+    } else if text::matches(&loaded, dataset)? {
+        let encoded = text::encode(
+            &loaded,
+            dataset,
+            encoder_dir,
+            cache,
+            registry,
+            latency,
+            json_mode,
+        )?;
+        (
+            encoded.table,
+            Vec::new(),
+            encoded.embedded,
+            encoded.skipped,
+            encoded.probe,
+        )
     } else {
         if !loaded.has_tabular_state() {
             return Err(crate::predict::raw_encoder_unavailable(&loaded));
@@ -94,7 +126,8 @@ pub fn run(
             })
             .map(<[_]>::len)
             .sum();
-        (table, rows, embedded)
+        let skipped = rows.len() - embedded;
+        (table, rows, embedded, skipped, None)
     };
     crate::sweep_cmd::checkpoint()?;
     let scored = match loaded.manifest.task.task_type {
@@ -115,7 +148,7 @@ pub fn run(
         "task": task,
         "n_rows": table.rows,
         "n_embedded": embedded,
-        "n_skipped": raw.len() - embedded,
+        "n_skipped": skipped,
         "schema_version": 1,
         "metrics": scored.metrics,
     });
@@ -124,7 +157,11 @@ pub fn run(
         body["confusion_matrix"] = scored.matrix;
     }
     if latency {
-        body["latency"] = json!([measure_latency(&loaded, &raw[..1], threads)?]);
+        let row = match probe.as_mut() {
+            Some(probe) => probe.measure(&loaded, threads)?,
+            None => measure_latency(&loaded, &raw[..1], threads)?,
+        };
+        body["latency"] = json!([row]);
     }
     crate::sweep_cmd::checkpoint()?;
     finish(&body, json_mode)?;
@@ -188,26 +225,28 @@ fn raw_table(path: &Path) -> Result<(Vec<Row>, Vec<String>), CliError> {
 
 fn measure_latency(model: &Model, row: &[Row], threads: Option<&str>) -> Result<Value, CliError> {
     let x = model.encode_tabular(row).map_err(model_err)?;
-    let (encoder_p50, encoder_p95) = time_calls(|| model.encode_tabular(row))?;
-    let (head_p50, head_p95) = time_calls(|| model.predict(x.clone().view()))?;
-    Ok(json!({
-        "threads": threads.map_or(1, |value| value.trim().parse::<u32>().expect("validated threads")),
-        "hardware_profile": "local",
-        "encoder_ms_p50": encoder_p50, "encoder_ms_p95": encoder_p95,
-        "head_ms_p50": head_p50, "head_ms_p95": head_p95,
-    }))
+    let encoder = time_calls(|| model.encode_tabular(row).map_err(model_err))?;
+    let head = time_calls(|| model.predict(x.clone().view()).map_err(model_err))?;
+    Ok(latency_body(threads, encoder, head))
 }
 
-fn time_calls<T>(
-    mut call: impl FnMut() -> Result<T, scm_models::Error>,
-) -> Result<(f64, f64), CliError> {
+fn latency_body(threads: Option<&str>, encoder: (f64, f64), head: (f64, f64)) -> Value {
+    json!({
+        "threads": threads.map_or(1, |value| value.trim().parse::<u32>().expect("validated threads")),
+        "hardware_profile": "local",
+        "encoder_ms_p50": encoder.0, "encoder_ms_p95": encoder.1,
+        "head_ms_p50": head.0, "head_ms_p95": head.1,
+    })
+}
+
+fn time_calls<T>(mut call: impl FnMut() -> Result<T, CliError>) -> Result<(f64, f64), CliError> {
     for _ in 0..20 {
-        std::hint::black_box(call().map_err(model_err)?);
+        std::hint::black_box(call()?);
     }
     let mut samples = [0.0; 200];
     for sample in &mut samples {
         let start = std::time::Instant::now();
-        std::hint::black_box(call().map_err(model_err)?);
+        std::hint::black_box(call()?);
         *sample = start.elapsed().as_secs_f64() * 1000.0;
     }
     samples.sort_unstable_by(f64::total_cmp);
@@ -451,20 +490,24 @@ pub(crate) fn resolve(path: &Path) -> Result<PathBuf, CliError> {
     if path.join("manifest.json").is_file() {
         return canonical(&path);
     }
-    if let Some(found) = nested(&path) {
+    if let Some(found) = nested_model(&path) {
         return canonical(&found);
-    }
-    if path.join("sweep.json").is_file() {
-        if let Some(parent) = path.parent() {
-            if let Some(found) = nested(parent) {
-                return canonical(&found);
-            }
-        }
     }
     Err(
         CliError::new("NOT_FOUND", format!("Model not found: {}", path.display()))
             .with_hint(MODEL_HINT),
     )
+}
+
+/// Find an artifact under a run directory or beside a sweep directory.
+pub(crate) fn nested_model(path: &Path) -> Option<PathBuf> {
+    nested(path).or_else(|| {
+        if path.join("sweep.json").is_file() {
+            nested(path.parent()?)
+        } else {
+            None
+        }
+    })
 }
 
 fn nested(parent: &Path) -> Option<PathBuf> {

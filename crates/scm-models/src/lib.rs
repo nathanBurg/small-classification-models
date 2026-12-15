@@ -4,6 +4,7 @@ mod binding;
 mod error;
 mod feature_fit;
 mod features;
+pub mod filters;
 mod forest_train;
 mod fusion;
 mod gbdt_train;
@@ -37,7 +38,7 @@ pub use xgb_train::XgbTrainer;
 pub use binding::ops_cache_token;
 pub use error::Error;
 pub use features::Pipeline;
-pub use linear::softmax;
+pub use linear::{probs, softmax};
 pub use manifest::load_manifest;
 pub use publish::write_artifact_with;
 use scm_core::{ModelManifest, TaskType};
@@ -261,11 +262,63 @@ impl Model {
             | TaskType::QualityScoring => "regression",
         };
         let spec = &self.manifest.head;
-        match spec.layout.as_str() {
-            "linear" => linear::predict(&features, width, &self.head, &spec.params, &spec.family, task),
-            layout => heads::predict(&features, width, &self.head, &spec.params, layout, task),
+        let mut batch = match spec.layout.as_str() {
+            "linear" => linear::predict(&features, width, &self.head, &spec.params, &spec.family, task)?,
+            layout => heads::predict(&features, width, &self.head, &spec.params, layout, task)?,
+        };
+        // A stored cut relabels only. Probabilities and scores stay on the default path.
+        if let Some(cut) = spec.decision_threshold.as_ref().filter(|cut| cut.met && cut.threshold.is_some()) {
+            apply_decision_threshold(&mut batch, &spec.params, cut)?;
+        }
+        Ok(batch)
+    }
+}
+
+fn apply_decision_threshold(
+    batch: &mut PredictionBatch,
+    params: &HashMap<String, serde_json::Value>,
+    cut: &scm_core::DecisionThreshold,
+) -> Result<(), Error> {
+    let Some(threshold) = cut.threshold else { return Ok(()) };
+    let classes = params
+        .get("classes")
+        .and_then(|value| value.as_array())
+        .ok_or_else(|| error::invalid("decision threshold requires binary classification"))?;
+    let classes: Vec<&str> = classes
+        .iter()
+        .map(|value| value.as_str())
+        .collect::<Option<_>>()
+        .ok_or_else(|| error::invalid("decision threshold requires binary classification"))?;
+    if classes.len() != 2 {
+        return Err(error::invalid("decision threshold requires binary classification"));
+    }
+    let positive = classes
+        .iter()
+        .position(|name| *name == cut.positive_class)
+        .ok_or_else(|| error::invalid("decision threshold positive class is not in params.classes"))?;
+    let negative = 1 - positive;
+    let probabilities = batch
+        .probabilities
+        .as_ref()
+        .ok_or_else(|| error::invalid("stored decision threshold needs class probabilities"))?;
+    if probabilities.len() != batch.labels.len() {
+        return Err(error::invalid("stored decision threshold needs class probabilities"));
+    }
+    let mut chosen = Vec::with_capacity(probabilities.len());
+    for row in probabilities {
+        let probability = row
+            .get(positive)
+            .copied()
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| error::invalid("stored decision threshold needs a finite positive-class probability"))?;
+        chosen.push(if probability >= threshold { positive } else { negative });
+    }
+    for (label, class) in batch.labels.iter_mut().zip(chosen) {
+        if label != classes[class] {
+            *label = classes[class].to_string();
         }
     }
+    Ok(())
 }
 
 fn finite_rows(x: ndarray::ArrayView2<f64>) -> Result<Vec<f64>, Error> {
