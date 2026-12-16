@@ -30,7 +30,13 @@ archive=scm-$version-$x86.tar.gz
 export SOURCE_DATE_EPOCH=946684800
 
 "${package[@]}" --target "$x86"
-[[ $(tar -tzf "$out/$archive") == scm ]] || fail 'expected exactly one archive member named scm'
+expected_members=$'scm\nLICENSE\nlicenses/THIRD_PARTY_NOTICES.md\nlicenses/DINOv3-LICENSE.md\nlicenses/onnxruntime/LICENSE\nlicenses/onnxruntime/ThirdPartyNotices.txt\nlicenses/parquet-NOTICE.txt'
+[[ $(tar -tzf "$out/$archive") == "$expected_members" ]] || fail 'expected scm plus the license files, with no directory entries'
+tar -tvzf "$out/$archive" | awk '$1 !~ /^-/ { bad = 1 } END { exit bad }' || fail 'expected only regular files'
+root=$(cd "$scripts/.." && pwd)
+while IFS= read -r member; do
+  tar -xOzf "$out/$archive" "$member" | cmp - "$root/$member" || fail "archive member $member differs from the repository file"
+done <<< "${expected_members#scm?}"
 tar -xOzf "$out/$archive" scm | cmp - "$binary"
 (cd "$out" && sha256sum -- "$archive" | cmp - SHA256SUMS && sha256sum -c SHA256SUMS)
 cp "$out/$archive" "$work/first.tar.gz"

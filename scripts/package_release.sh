@@ -70,6 +70,22 @@ stage=$(mktemp -d -- "$out/.package.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 install -m 755 -- "$binary" "$stage/scm"
 
+# Public release archives also carry the license texts and third-party notices,
+# as regular files only (no directory entries), matching docs/install.md.
+licenses=(
+  LICENSE
+  licenses/THIRD_PARTY_NOTICES.md
+  licenses/DINOv3-LICENSE.md
+  licenses/onnxruntime/LICENSE
+  licenses/onnxruntime/ThirdPartyNotices.txt
+  licenses/parquet-NOTICE.txt
+)
+for file in "${licenses[@]}"; do
+  [[ -f $root/$file ]] || die "missing license file $file"
+  mkdir -p -- "$stage/$(dirname -- "$file")"
+  install -m 644 -- "$root/$file" "$stage/$file"
+done
+
 # Inspect the staged ELF without executing it, including for cross builds.
 if command -v readelf >/dev/null; then
   readelf -d -- "$stage/scm" > "$stage/dynamic"
@@ -90,7 +106,7 @@ fi
 
 archive="scm-$version-$target.tar.gz"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${SOURCE_DATE_EPOCH:-0}" \
-  -C "$stage" -cf - scm | gzip -n > "$stage/$archive"
+  --no-recursion -C "$stage" -cf - scm "${licenses[@]}" | gzip -n > "$stage/$archive"
 checksum=$(cd "$stage" && sha256sum -- "$archive")
 
 # Serialize manifest updates when different targets finish together.

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1 - 2026-12-16
+### Added
+- Two-command Hub run flow: `scm hub pull` (anonymous for public repos) followed by raw-text `scm predict --model <dir> "text"`. `hf:` encoders are fetched and pinned on first use, and the pin is saved only after the encoder fingerprint check. `scm hub publish --public` creates or updates a public repo, keeps an existing README.md, card license and metrics, and refuses a model card that contains an HF token.
+- Continual-learning example (`cargo run --release -p scm-cli --example continual_learning`) and docs showing disposable heads refit each round on embeddings fetched by ID, compared with a full retrain and a head that is never retrained. One run on CIFAR-100 with frozen dinov2-small: 77.1% with 2,000 labels and a 5.4 s refit, vs 81.6% for a full retrain on 10,000 labels. See docs/continual-learning.md.
+
+### Changed
+- Portable `scm` binary: on Linux and macOS, Hub HTTPS uses rustls with the system trust store (OS and corporate CAs, `SSL_CERT_FILE`), so the binary no longer links libssl/libcrypto. Windows keeps native-tls (Schannel). The Docker runtime image no longer installs libssl3.
+- Adds `scripts/package_release.sh` for Linux GNU release archives and its test, and documents the prebuilt binary and container image in docs/install.md. Nothing is published to a registry.
+
 ## 0.3.0 - 2026-12-15
 ### Added
 - Bring your own Hugging Face encoders: `scm encoders add hf:<org>/<model>[@revision]` resolves a Hub snapshot, pins its commit and file hashes in `$SCM_HOME/encoders.json` (or `--registry`), and `scm embed --encoder hf:<org>/<model>` uses it. Text: sentence-transformers repos with an ONNX export, mean or CLS pooling, and optional L2 normalization. Images: ViT, DINOv2/v3 and SigLIP/SigLIP2 single-input ONNX vision towers, with preprocessing and pooling detected from the repo. Repos without an ONNX export exit 5 with export guidance.

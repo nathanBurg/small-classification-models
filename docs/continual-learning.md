@@ -81,7 +81,9 @@ A drop means accuracy fell on the same held-out items.
 The head adapts only to drift the frozen encoder can represent. If the encoder
 maps distinct classes to indistinguishable vectors, refitting cannot separate them.
 
-## Results (CPU run)
+## Results (one CPU run on CIFAR-100)
+
+These results come from one run on CIFAR-100 (single seed, `--seed 0`).
 
 CIFAR-100 (Hugging Face `uoft-cs/cifar100`), class-incremental over its 100 fine classes,
 10 classes per round. Subsample: 100 of the 500 official training images per class
