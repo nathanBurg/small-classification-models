@@ -71,7 +71,7 @@ pub fn run(
         if embeddings.is_some() || left.is_some() || right.is_some() {
             return Err(invalid("pass either input items or embedding matrices"));
         }
-        let (batch, inputs) = score_raw(&model, cache.items)?;
+        let (batch, inputs) = score_raw(&model, cache.items, json_mode)?;
         (batch, inputs, None)
     } else {
         let (batch, input) = score(&model, embeddings, left, right)?;
@@ -307,9 +307,23 @@ pub(crate) fn raw_encoder_unavailable(model: &Model) -> CliError {
     CliError::new("NOT_IMPLEMENTED", message)
 }
 
-fn score_raw(model: &Model, items: &[String]) -> Result<(PredictionBatch, Vec<String>), CliError> {
+fn score_raw(
+    model: &Model,
+    items: &[String],
+    json_mode: bool,
+) -> Result<(PredictionBatch, Vec<String>), CliError> {
     use scm_data::dataset::{read_csv_rows, read_parquet_rows};
 
+    if model.manifest.inference.input_modality == "text" {
+        let [reference] = model.manifest.encoders.as_slice() else {
+            return Err(invalid("raw text predict needs exactly one encoder"));
+        };
+        if model.is_pair() {
+            return Err(invalid("pair model: pass --left and --right"));
+        }
+        let matrix = crate::embed::embed_strings(reference, items, json_mode)?;
+        return Ok((score_embeddings(model, &matrix)?, items.to_vec()));
+    }
     if !model.has_tabular_state() {
         return Err(raw_encoder_unavailable(model));
     }

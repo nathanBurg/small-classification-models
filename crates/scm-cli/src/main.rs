@@ -220,7 +220,7 @@ enum Commands {
     /// Refit a saved model on a folder-per-class dataset
     Retrain(retrain::Args),
 
-    /// Score a portable model on tabular files or embeddings
+    /// Score a portable model on text, tabular files, or embeddings
     Predict {
         /// Artifact directory (`manifest.json`, features, and head)
         #[arg(long)]
@@ -238,7 +238,7 @@ enum Commands {
         #[arg(long)]
         right: Option<std::path::PathBuf>,
 
-        /// Cache root. With no directory, use `SCM_CACHE_DIR` or `~/.cache/scm/embeddings`.
+        /// Cache root. Use `--cache -- INPUT...` for the default root with positional items.
         #[arg(long, num_args = 0..=1, default_missing_value = "")]
         cache: Option<String>,
 
@@ -246,7 +246,7 @@ enum Commands {
         #[arg(long)]
         keys: Option<String>,
 
-        /// CSV/Parquet files for a fitted tabular model, or items to hash with --cache.
+        /// Text strings, CSV/Parquet files for a fitted tabular model, or items to hash with --cache.
         #[arg(value_name = "INPUT")]
         inputs: Vec<String>,
 
@@ -431,9 +431,12 @@ enum HubCommands {
         /// Publish to a private repo (the default)
         #[arg(long)]
         private: bool,
+        /// Publish to a public repo
+        #[arg(long, conflicts_with = "private")]
+        public: bool,
         #[arg(long)]
         leaderboard: Option<std::path::PathBuf>,
-        /// Benchmark result for the model card (reserved)
+        /// Benchmark result for the model card
         #[arg(long)]
         benchmark: Option<std::path::PathBuf>,
         /// Print the card and file list without calling the Hub
@@ -794,6 +797,7 @@ fn run_command(cmd: &Commands, json: bool, save: impl FnOnce(Value)) -> Result<(
                     model_dir,
                     repo,
                     private: _,
+                    public,
                     leaderboard,
                     benchmark,
                     dry_run,
@@ -802,6 +806,7 @@ fn run_command(cmd: &Commands, json: bool, save: impl FnOnce(Value)) -> Result<(
                     repo,
                     leaderboard.as_deref(),
                     benchmark.as_deref(),
+                    !public,
                     *dry_run,
                     json,
                 ),
@@ -869,13 +874,27 @@ mod tests {
     }
 
     #[test]
-    fn hub_publish_requires_repo_and_only_accepts_private() {
+    fn default_cache_separator_preserves_first_input() {
+        let cli = Cli::try_parse_from([
+            "scm", "predict", "--model", "model", "--cache", "--", "a", "b",
+        ])
+        .unwrap();
+        let Some(Commands::Predict { cache, inputs, .. }) = cli.command else {
+            panic!()
+        };
+        assert_eq!(cache.as_deref(), Some(""));
+        assert_eq!(inputs, ["a", "b"]);
+    }
+
+    #[test]
+    fn hub_publish_requires_repo_and_exclusive_visibility() {
         let base = ["scm", "hub", "publish", "model"];
         assert!(Cli::try_parse_from(base).is_err());
         let args = base.into_iter().chain(["--repo", "ns/demo"]);
         assert!(Cli::try_parse_from(args.clone()).is_ok());
         assert!(Cli::try_parse_from(args.clone().chain(["--private"])).is_ok());
-        assert!(Cli::try_parse_from(args.chain(["--public"])).is_err());
+        assert!(Cli::try_parse_from(args.clone().chain(["--public"])).is_ok());
+        assert!(Cli::try_parse_from(args.chain(["--private", "--public"])).is_err());
         for command in ["publish", "pull"] {
             assert!(Cli::try_parse_from(["scm", command]).is_err());
         }

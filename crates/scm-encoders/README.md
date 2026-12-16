@@ -7,8 +7,11 @@ and in `scm-cli`. Tabular encoders return
 
 The default build enables `ort` **2.0.0-rc.10** (ONNX Runtime 1.22) with
 `download-binaries` and `copy-dylibs`. rc.11 needs
-Rust 1.88. The downloader uses `ureq` and native-tls, so that feature needs
-OpenSSL headers (`libssl-dev`, `pkg-config`) and `libstdc++` (`g++`).
+Rust 1.88. On Linux, the `ort-sys` build script uses native-tls to download
+ONNX Runtime, which requires OpenSSL headers and `pkg-config` at build time.
+Linking ONNX Runtime also needs the C++ development libraries (`g++`).
+On Linux and macOS, the `scm` binary uses rustls with the system trust store for
+Hub HTTPS and does not link OpenSSL.
 `load-dynamic` is the preferred runtime mode later; it is not a feature yet,
 because `--all-features` would combine it with `download-binaries`.
 

@@ -2,10 +2,10 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Child, Command};
+use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 fn home(label: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
@@ -33,7 +33,9 @@ fn run(home: &str, args: &[&str]) -> (i32, String, String) {
     )
 }
 
-struct Reap(Option<Child>);
+#[cfg(target_os = "linux")]
+struct Reap(Option<std::process::Child>);
+#[cfg(target_os = "linux")]
 impl Drop for Reap {
     fn drop(&mut self) {
         if let Some(child) = self.0.as_mut() {
@@ -103,6 +105,8 @@ fn list_status_cancel_and_signal() {
 
     #[cfg(target_os = "linux")]
     {
+        use serde_json::json;
+
         let mut wrong = Reap(Some(Command::new("sleep").arg("30").spawn().unwrap()));
         let wrong_pid = wrong.0.as_ref().unwrap().id();
         let wrong_start = proc_start(wrong_pid).wrapping_add(1);

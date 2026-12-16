@@ -100,6 +100,8 @@ fn hub_publish_dry_run_matches_golden() {
         let actual: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(actual["error"]["code"], expected[0]);
     }
+    fs::write(model.join("README.md"), format!("hf_{}", "a1B".repeat(10))).unwrap();
+    assert_eq!(invoke(&[]).status.code(), Some(5));
 }
 
 fn copy_files(source: &Path, target: &Path) {

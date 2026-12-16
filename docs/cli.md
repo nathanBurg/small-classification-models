@@ -15,9 +15,8 @@ Tabular passthrough supports CSV and Parquet. Standalone `scm embed`
 provides CPU text and DINOv2 image embedding with ONNX Runtime, using a local
 `--model-dir` and encoder metadata from the default or a selected registry.
 Raw image training and sweeps, general raw-text training with MiniLM or E5,
-audio/CLAP, and fusion encoding are planned. Raw image, text,
-and audio prediction without cached or supplied embeddings returns
-`NOT_IMPLEMENTED`.
+audio/CLAP, and fusion encoding are planned. Raw image and audio prediction
+without cached or supplied embeddings returns `NOT_IMPLEMENTED`.
 
 ## Command synopsis
 
@@ -40,9 +39,9 @@ models show ID              Show a registered model
 models rm ID --yes          Remove a registered model
 learning-curve MODEL DATASET  Measure accuracy by training count
 retrain MODEL DATASET_DIR    Refit a saved classifier
-predict --model MODEL INPUT...  Score raw tabular input
+predict --model MODEL INPUT...  Score text or tabular input
 export MODEL --out OUT      Export a model bundle
-hub publish MODEL_DIR --repo REPO  Publish to a private repo
+hub publish MODEL_DIR --repo REPO  Publish privately by default
 hub pull REPO_ID --out OUT   Pull a model bundle
 jobs [list]                 List jobs
 jobs status JOB_ID          Show job status
@@ -80,8 +79,10 @@ When the manifest stores a met `decision_threshold`, labels use that
 positive-class probability cut and the response still includes `probabilities`.
 A model without the field, or one whose target was not met, keeps today's labels.
 
-Image, text, and audio inputs require `--cache` with precomputed embeddings.
-Raw encoding returns `NOT_IMPLEMENTED` for those modalities.
+For a single-encoder text model, pass strings directly with
+`scm predict --model DIR "first text" "second text"`. Each string produces one
+row. See [Hub models](hub.md) for automatic encoder downloads. For a built-in
+text encoder, first run `scm encoders pull NAME` to install its weights.
 
 ## Rust `scm predict --cache`
 
@@ -91,7 +92,10 @@ scm predict --model DIR --cache [ROOT] (--keys FILE | INPUT...)
 
 `ROOT` defaults to `SCM_CACHE_DIR` when that variable is non-empty, otherwise
 `~/.cache/scm/embeddings`. `--cache` with no directory uses that default, and
-so does `--cache ""`. `~` and `~/` expand. `~user` is left as a relative path.
+so does `--cache ""`. A value immediately after `--cache` is the root.
+Use `scm predict --model DIR --cache -- "first text" "second text"` to keep
+all positional items with the default root. `~` and `~/` expand. `~user` is
+left as a relative path.
 
 `--keys FILE` is one hex `content_sha256` per line. `-` reads stdin. Blank
 lines are skipped. Without `--keys`, each `INPUT` is hashed like Python
@@ -389,19 +393,19 @@ is `/.cache/scm/embeddings`.
 ## Rust hub publish and pull
 
 ```text
-scm hub publish MODEL_DIR --repo NAMESPACE/NAME [--private] [--leaderboard SWEEP.json] [--benchmark FILE] [--dry-run] [--json]
+scm hub publish MODEL_DIR --repo NAMESPACE/NAME [--private | --public] [--leaderboard SWEEP.json] [--benchmark FILE] [--dry-run] [--json]
 scm hub pull REPO_ID --out DIR [--revision REV] [--json]
 ```
 
-Publish always uses private repos. `--private` is optional and an existing
-public repo is refused. Safetensors use Git LFS. `--dry-run` prints the file
-list and generated card without connecting to the Hub. The card uses
-manifest metrics and, when available, a sweep leaderboard. As in Python,
-`--benchmark FILE` takes precedence and generates a benchmark card, or
+Publish requires a token and defaults to private. Pass `--public` for a
+public repo. Existing visibility must match. Safetensors use Git LFS.
+`--dry-run` previews files and the [card](hub.md) offline. A local
+`README.md` takes precedence. Otherwise `--benchmark FILE` generates a benchmark card, or
 `benchmark.json`, `repro.json`, and `results.json` are searched in order in
 the model directory and then its parent. A missing explicit file is
 `NOT_FOUND`. Invalid benchmark JSON is `INVALID_INPUT`.
 
+Pull works anonymously for public repos. Set `HF_TOKEN` for private or gated repos.
 Rust pull downloads `manifest.json`, `features.safetensors`,
 `head.safetensors`, `scm-cli.json`, and `README.md` into `--out` and checks
 the directory with `Model.load`. A listed path that is absolute or contains
@@ -1062,7 +1066,7 @@ the usual success envelope.
 
 Python `--json` disables tqdm and Hugging Face progress bars. Rust
 progress events are newline-delimited JSON on stderr. Stderr can also
-carry warnings. `predict` does not emit progress.
+carry warnings. `predict` emits one progress event when fetching a missing encoder.
 
 A failure is `{"success": false, "error": {"code", "message", "hint"?, "details"?}}`.
 When `error.details` is a non-empty object, `--json` keeps it. The error

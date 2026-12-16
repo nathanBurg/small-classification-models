@@ -16,21 +16,80 @@ pub(super) fn generate(
     leaderboard: Option<&Path>,
     benchmark: Option<&Path>,
 ) -> Result<(String, bool), CliError> {
+    if dir
+        .join("README.md")
+        .try_exists()
+        .map_err(|e| super::io_err(dir, e))?
+    {
+        let card = String::from_utf8(super::checked_file(dir, "README.md")?)
+            .map_err(|_| CliError::new("INVALID_INPUT", "README.md must be UTF-8"))?;
+        return Ok((card, true));
+    }
     if let Some(path) = resolve_benchmark(dir, benchmark)? {
         return Ok((benchmark_card(&path)?, true));
     }
     let board_path = leaderboard.map(Path::to_path_buf).or_else(|| {
         let parent = dir.parent().unwrap_or_else(|| Path::new("."));
-        ["sweep/sweep.json", "sweep-stub/sweep.json", "sweep.json"]
-            .map(|name| parent.join(name))
+        [dir, parent]
             .into_iter()
+            .flat_map(|root| {
+                ["sweep/sweep.json", "sweep-stub/sweep.json", "sweep.json"]
+                    .map(|name| root.join(name))
+            })
             .find(|path| path.is_file())
     });
     let board = board_path.as_deref().map(load_card_board).transpose()?;
-    Ok((render(manifest, board.as_ref())?, board.is_some()))
+    let mut manifest = manifest.clone();
+    for encoder in &mut manifest.encoders {
+        if let Some(hf) = crate::encoders::manifest_hf(encoder)? {
+            let registered = crate::encoders::registered_hf(&hf, encoder)?;
+            encoder.model_id = hf.repo;
+            if let Some(spec) = registered {
+                encoder.revision = spec.revision;
+                encoder.license = spec.license;
+            } else if encoder.license == "apache-2.0" {
+                // Rust sweeps inherited the synthetic encoder's license.
+                encoder.license = "unknown".into();
+            }
+            if matches!(encoder.license.as_str(), "" | "unknown" | "unspecified") {
+                encoder.license = "see encoder card".into();
+            }
+        }
+    }
+    let evaluation = ["evaluate.json", "evaluation.json", "eval.json"]
+        .into_iter()
+        .find_map(|name| local_json(dir, name));
+    let evaluation = evaluation.as_ref().map(|v| v.get("data").unwrap_or(v));
+    if manifest.dataset.name == "full" {
+        let dataset = local_json(dir, "dataset.json");
+        let name = [
+            dataset.as_ref().and_then(|v| v["name"].as_str()),
+            board.as_ref().map(|b| b.dataset.as_str()),
+            evaluation.and_then(|v| v["dataset"]["name"].as_str()),
+            evaluation.and_then(|v| Path::new(v["dataset"].as_str()?).file_name()?.to_str()),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|s| !s.is_empty() && *s != "full");
+        if let Some(name) = name {
+            manifest.dataset.name = name.into();
+        }
+    }
+    Ok((
+        render(&manifest, board.as_ref(), evaluation)?,
+        board.is_some() || evaluation.is_some(),
+    ))
 }
 
-fn render(manifest: &ModelManifest, board: Option<&Board>) -> Result<String, CliError> {
+fn local_json(dir: &Path, name: &str) -> Option<Value> {
+    serde_json::from_slice(&super::checked_file(dir, name).ok()?).ok()
+}
+
+fn render(
+    manifest: &ModelManifest,
+    board: Option<&Board>,
+    evaluation: Option<&Value>,
+) -> Result<String, CliError> {
     let task = manifest.task.task_type.name();
     let modality = manifest.inference.input_modality.trim_matches(python_space);
     let pipeline = match (task, modality) {
@@ -56,7 +115,7 @@ fn render(manifest: &ModelManifest, board: Option<&Board>) -> Result<String, Cli
     let license = license.filter(|name| {
         !matches!(
             name.to_lowercase().as_str(),
-            "" | "unknown" | "unspecified" | "none" | "other"
+            "" | "unknown" | "unspecified" | "none" | "other" | "see encoder card"
         ) && manifest
             .encoders
             .iter()
@@ -65,6 +124,15 @@ fn render(manifest: &ModelManifest, board: Option<&Board>) -> Result<String, Cli
     let mut metrics = Metrics::new();
     for (name, value) in &manifest.metrics.val {
         metrics.insert(name.clone(), (num(*value)?, "manifest"));
+    }
+    if let Some(values) = evaluation.and_then(|v| v["metrics"].as_object()) {
+        for (name, value) in values {
+            if let Some(value) = value.as_f64() {
+                metrics
+                    .entry(name.clone())
+                    .or_insert((num(value)?, "evaluate"));
+            }
+        }
     }
     if let Some(board) = board {
         for (name, value) in &board.best_metrics {
@@ -95,6 +163,10 @@ fn front(
     if let Some(license) = license {
         writeln!(text, "license: {}", q(license)).unwrap();
     }
+    if metrics.is_empty() {
+        text.push_str("---\n\n");
+        return text;
+    }
     text.push_str("metrics:\n");
     for name in metrics.keys() {
         writeln!(text, "  - {}", q(name)).unwrap();
@@ -109,9 +181,6 @@ fn front(
             "          - name: {name}\n            type: {name}\n            value: {value}"
         )
         .unwrap();
-    }
-    if metrics.is_empty() {
-        text.push('\n');
     }
     text.push_str("---\n\n");
     text
@@ -151,11 +220,23 @@ fn body(
         })
         .collect::<Vec<_>>()
         .join("\n");
+    let sources = if metrics.is_empty() {
+        ""
+    } else if metrics.values().any(|(_, source)| *source == "evaluate") {
+        "- Model-index numbers come from the manifest, evaluation, or best leaderboard trial."
+    } else {
+        "- Model-index numbers come from the artifact manifest. A metric missing there is filled from the best leaderboard trial."
+    };
     let metrics = metrics
         .iter()
         .map(|(name, (value, source))| row([name, value, source]))
         .collect::<Vec<_>>()
         .join("\n");
+    let metrics = if metrics.is_empty() {
+        String::new()
+    } else {
+        format!("## Metrics\n\n| metric | value | provenance |\n| --- | --- | --- |\n{metrics}\n\n")
+    };
     let ranked = match board {
         Some(board) => leaderboard_table(board)?,
         None => "No sweep leaderboard was found beside this model.".into(),
@@ -169,16 +250,20 @@ fn body(
     } else {
         ""
     };
+    let predict = if manifest.inference.input_modality == "text" {
+        "scm predict --model MODEL_DIR \"example text\""
+    } else {
+        "scm predict MODEL_DIR INPUT..."
+    };
     Ok(format!(
         "# {name}\n\nPortable SCM artifact `{artifact}` produced by {producer} {version} ({runtime}).\n\n\
          ## Task\n\n- type: {task_type}\n- pipeline: {pipeline}\n- target: {target}{classes}\n\n\
          ## Dataset\n\n- name: {name}\n- version: {dataset_version}\n- n_train: {n_train}\n\n\
          ## Encoders\n\n| name | model_id | revision | license | dim |\n| --- | --- | --- | --- | --- |\n{encoders}\n\n\
-         ## Metrics\n\n| metric | value | provenance |\n| --- | --- | --- |\n{metrics}\n\n\
-         ## Leaderboard\n\n{ranked}\n\n\
-         ## Reproduction\n\n    scm predict MODEL_DIR INPUT...\n\n\
+         {metrics}## Leaderboard\n\n{ranked}\n\n\
+         ## Reproduction\n\n    {predict}\n\n\
          ## Limitations\n\n- Encoder weights are not stored in this artifact.\n\
-         - Model-index numbers come from the artifact manifest. A metric missing there is filled from the best leaderboard trial.{notice}\n",
+         {sources}{notice}\n",
         name = cell(&dataset.name),
         artifact = cell(&manifest.artifact_id),
         producer = cell(&producer.name),

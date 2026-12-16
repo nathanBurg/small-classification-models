@@ -36,6 +36,7 @@ struct Loaded {
 }
 
 pub(crate) struct Board {
+    pub dataset: String,
     pub best: String,
     pub primary: String,
     pub best_metrics: Vec<(String, f64)>,
@@ -309,6 +310,7 @@ pub(crate) fn rank(
         .filter_map(|(name, value)| value.map(|value| (name.clone(), value)))
         .collect();
     Ok(Board {
+        dataset: summary.dataset.name.clone(),
         best_metrics,
         best,
         primary,

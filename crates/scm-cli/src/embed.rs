@@ -176,6 +176,31 @@ fn run_with(args: Args<'_>, encode: fusion::Encode) -> Result<serde_json::Value,
     )
 }
 
+pub(crate) fn embed_strings(
+    reference: &scm_core::types::EncoderRef,
+    items: &[String],
+    json_mode: bool,
+) -> Result<ndarray::Array2<f64>, CliError> {
+    require_ort()?;
+    let spec = crate::encoders::predict_encoder(reference, json_mode)?;
+    let dir = crate::encoders::encoder_dest(&spec.name, None);
+    let mut encoder = load_bulk_encoder(&spec, &dir, resolve_threads(None)?).map_err(load_err)?;
+    // Positional inputs have no dataset IDs or cache keys.
+    let inputs: Vec<_> = items
+        .iter()
+        .map(|cell| Item {
+            id: String::new(),
+            digest: String::new(),
+            cell: cell.clone(),
+        })
+        .collect();
+    let pending: Vec<_> = inputs.iter().collect();
+    let rows = encode_pending(&mut encoder, &pending, 32)?;
+    let values = rows.into_iter().flat_map(|(_, row)| row).map(f64::from);
+    ndarray::Array2::from_shape_vec((items.len(), spec.dim as usize), values.collect())
+        .map_err(train)
+}
+
 fn load_bulk_encoder(
     spec: &EncoderSpec,
     model_dir: &Path,

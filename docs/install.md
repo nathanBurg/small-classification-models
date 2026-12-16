@@ -32,16 +32,39 @@ Build with Rust 1.85 or newer using `cargo build -p scm-cli`. The default
 CPU encoder backend uses `ort` 2.0.0-rc.10. On a cold build, `ort-sys`
 downloads and verifies a SHA-256-pinned ONNX Runtime 1.22 archive from
 `cdn.pyke.io`. On Linux it reuses the extracted runtime in
-`~/.cache/ort.pyke.io`. Linux builds need the OpenSSL and C++ development
-libraries and a way for Cargo to find OpenSSL (typically `libssl-dev`,
-`g++`, and `pkg-config` on Debian or Ubuntu).
+`~/.cache/ort.pyke.io`. On Linux, only the `ort-sys` build script uses
+native-tls for that download. Install `libssl-dev` and `pkg-config` for the
+downloader and `g++` for linking ONNX Runtime on Debian or Ubuntu.
 
 The runtime is linked during the build. Plan for roughly 20–30 MB of
 additional release binary size. Running the CLI does not download the
 runtime. `scm embed` takes local encoder files via `--model-dir`.
 
+The Linux and macOS `scm` binary does not link OpenSSL. Hub HTTPS uses rustls with
+the system trust store on both platforms.
+Windows builds keep the system TLS stack (Schannel) so they need no C compiler for TLS.
+
 Windows builds use the encoder stub. To build the stub on other platforms,
 run `cargo build -p scm-cli --no-default-features`.
+
+## Prebuilt Linux binary
+
+From a checkout of the matching release, install the published archive with
+`scripts/install.sh --binary`. To install from locally packaged archives,
+run `scripts/install.sh --binary --source dist/release`.
+
+To build and package either Linux GNU target, run the corresponding command
+on Linux (Cargo downloads dependencies unless CARGO_NET_OFFLINE is set).
+Cross-compiling also requires the Rust target, Zig, and `cargo-zigbuild`.
+
+```bash
+scripts/package_release.sh --target x86_64-unknown-linux-gnu
+scripts/package_release.sh --target aarch64-unknown-linux-gnu
+```
+
+The packager writes the archive and updates `dist/release/SHA256SUMS`.
+Pass `--binary PATH` to package an existing binary for the selected target.
+Maintainers publish the archives and checksums to GitHub Releases separately.
 
 ## Release binary
 
@@ -92,6 +115,16 @@ scripts/install.sh --binary --source dist/release --prefix "$HOME/.local/bin"
 ```
 
 The installer uses `sha256sum` when available and `shasum -a 256` otherwise.
+
+## Container image
+
+Build the serving image from the repository root with the provided Dockerfile.
+
+```bash
+docker build -t scm-serve .
+```
+
+The project does not publish container images to any registry.
 
 ## Install smoke
 

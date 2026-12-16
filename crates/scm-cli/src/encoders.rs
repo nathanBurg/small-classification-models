@@ -114,7 +114,9 @@ pub fn pull(
 mod hf_spec;
 
 pub use hf_spec::add;
-pub(crate) use hf_spec::{load_merged, resolve_embed_encoder};
+pub(crate) use hf_spec::{
+    load_merged, manifest_hf, predict_encoder, registered_hf, resolve_embed_encoder,
+};
 
 fn absolute(path: &Path) -> String {
     std::fs::canonicalize(path)
@@ -274,12 +276,14 @@ fn fetch_hub(
         }
         if !matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
             let message = match status.as_u16() {
-                401 if token.is_none() => {
+                401 | 403 if token.is_none() => {
                     format!("{repo}/{filename} is private or gated; set HF_TOKEN")
                 }
-                401 => format!("Hub authentication failed for {repo}/{filename}; check HF_TOKEN"),
+                401 => format!(
+                    "Hub authentication failed for {repo}/{filename}. The repo may be private or gated. Set HF_TOKEN with read access"
+                ),
                 403 => format!(
-                    "access denied by the Hub for {repo}; accept the model terms or check that HF_TOKEN can read it"
+                    "access denied by the Hub for {repo}. The repo may be private or gated. Set HF_TOKEN and accept the model terms"
                 ),
                 404 => format!(
                     "{repo}/{filename} at revision {revision} was not found on the Hub (a private repo also returns 404 without a valid HF_TOKEN)"
@@ -314,7 +318,7 @@ fn fetch_hub(
     )))
 }
 
-fn resolve_redirect(base: &Uri, location: &str) -> Option<Uri> {
+pub(crate) fn resolve_redirect(base: &Uri, location: &str) -> Option<Uri> {
     let location = location.split('#').next()?;
     let scheme = base.scheme_str()?;
     let authority = base.authority()?;
