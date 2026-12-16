@@ -383,13 +383,16 @@ fn write_shard(
 
 pub(crate) fn fetch(endpoint: &str, dest: &Path, options: &Args, repo: &Path) -> Result<PathBuf> {
     let endpoint = endpoint.trim().trim_end_matches('/');
+    let tls = ureq::tls::TlsConfig::builder();
+    #[cfg(windows)]
+    let tls = tls.provider(ureq::tls::TlsProvider::NativeTls);
+    #[cfg(not(windows))]
+    let tls = tls
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier);
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .provider(ureq::tls::TlsProvider::NativeTls)
-                .build(),
-        )
+        .tls_config(tls.build())
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(60)))
         .build()

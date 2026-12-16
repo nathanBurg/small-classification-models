@@ -1,4 +1,4 @@
-//! Rust model publish and pull. Publish stays private. Pull writes the allowed
+//! Rust model publish and pull. Publish defaults to private. Pull writes the allowed
 //! artifact files and checks `Model.load`. `*.safetensors` are Git LFS objects.
 
 mod card;
@@ -66,11 +66,13 @@ impl Hub for CurlHub {
     }
 }
 
+#[rustfmt::skip]
 pub fn publish(
     model: &str,
     repo: &str,
     leaderboard: Option<&Path>,
     benchmark: Option<&Path>,
+    private: bool,
     dry_run: bool,
     json_mode: bool,
 ) -> Result<(), CliError> {
@@ -78,6 +80,7 @@ pub fn publish(
     let dir = model_path(model);
     let loaded = prepare_model(&dir)?;
     let (card, has_card_source) = card::generate(&dir, &loaded.manifest, leaderboard, benchmark)?;
+    if card.as_bytes().windows(33).any(|w| w.starts_with(b"hf_") && w[3..].iter().all(u8::is_ascii_alphanumeric)) { return Err(fail("INVALID_INPUT", "Remove the Hugging Face token from README.md before publishing")); }
     let (files, skipped) = collect(&dir, &loaded.manifest.head.file)?;
     let warning = (!has_card_source)
         .then_some("no sweep leaderboard found; the model card uses manifest metrics only");
@@ -86,22 +89,24 @@ pub fn publish(
     } else {
         let endpoint = read_endpoint()?;
         let client = CurlHub {
-            token: read_token()?,
+            token: read_token()?.ok_or_else(|| {
+                fail("INVALID_INPUT", "HF_TOKEN is not set")
+                    .with_hint("Set HF_TOKEN or HUGGING_FACE_HUB_TOKEN")
+            })?,
             endpoint: endpoint.clone(),
         };
         Some(upload(
             &client,
             &endpoint,
             &repo,
-            &dir,
+            private,
             &loaded.manifest.artifact_id,
-            &files,
-            &card,
+            &load_files(&dir, &files, &card)?,
         )?)
     };
     emit(
         &json!({
-            "command": "hub.publish", "repo_id": repo, "private": true,
+            "command": "hub.publish", "repo_id": repo, "private": private,
             "dry_run": dry_run, "revision": revision, "model_dir": dir,
             "files": files, "skipped": skipped, "card": card,
         }),
@@ -122,7 +127,7 @@ pub fn pull(
     let dest = prepare_dest(&model_path(out))?;
     let endpoint = read_endpoint()?;
     let client = CurlHub {
-        token: read_token()?,
+        token: read_token()?.unwrap_or_default(),
         endpoint: endpoint.clone(),
     };
     let artifact = fetch(&client, &endpoint, &repo, revision.as_deref(), &dest)?;
@@ -144,21 +149,17 @@ fn upload(
     http: &dyn Hub,
     endpoint: &str,
     repo: &str,
-    dir: &Path,
+    private: bool,
     artifact_id: &str,
-    files: &[String],
-    card: &str,
+    blobs: &[(String, Vec<u8>)],
 ) -> Result<String, CliError> {
     let info = call(http, "GET", &format!("{endpoint}/api/models/{repo}"), None)?;
-    if info.status == 401 || info.status == 403 {
-        return Err(token_rejected());
-    }
     if info.status == 404 {
         let Some((org, name)) = repo.split_once('/') else {
             return Err(repo_err());
         };
         let body = json!({
-            "name": name, "organization": org, "private": true,
+            "name": name, "organization": org, "private": private,
             "exist_ok": true, "type": "model",
         })
         .to_string();
@@ -173,16 +174,22 @@ fn upload(
         }
     } else if info.status >= 400 {
         return Err(http_failure(&info));
-    } else if !json_flag(&info.body, "private") {
-        return Err(public_repo(repo));
+    } else if json_flag(&info.body, "private") != Some(private) {
+        return Err(refused(
+            repo,
+            if private {
+                "repo is not private"
+            } else {
+                "repo is not public"
+            },
+        ));
     }
-    let blobs = load_files(dir, files, card)?;
-    let modes = preupload(http, endpoint, repo, &blobs)?;
+    let modes = preupload(http, endpoint, repo, blobs)?;
     let summary = format!("Publish SCM artifact {artifact_id}");
     let mut payload =
         json!({"key": "header", "value": {"summary": summary, "description": ""}}).to_string();
     payload.push('\n');
-    for (name, bytes) in &blobs {
+    for (name, bytes) in blobs {
         let row = if name.ends_with(".safetensors")
             || modes.get(name).map(String::as_str) == Some("lfs")
         {
@@ -341,16 +348,12 @@ fn part_ok(part: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-fn public_repo(repo: &str) -> CliError {
-    refused(repo, "repo is not private")
-}
-
 fn refused(repo: &str, why: &str) -> CliError {
     fail(
         "INVALID_INPUT",
         format!("refusing to publish to {repo}: {why}"),
     )
-    .with_hint("Publish privately and change visibility on the Hub")
+    .with_hint("Use --public for an existing public repo or --private for a private repo")
 }
 
 fn prepare_model(dir: &Path) -> Result<scm_models::Model, CliError> {
@@ -439,6 +442,10 @@ fn file_bytes(dir: &Path, name: &str, card: &str) -> Result<Vec<u8>, CliError> {
     if name == "README.md" {
         return Ok(card.as_bytes().to_vec());
     }
+    checked_file(dir, name)
+}
+
+fn checked_file(dir: &Path, name: &str) -> Result<Vec<u8>, CliError> {
     if bad_path(name) || name.contains('/') || name.contains('\\') {
         return Err(fail("INVALID_INPUT", format!("refusing to upload {name}")));
     }
@@ -463,7 +470,7 @@ pub(crate) fn read_endpoint() -> Result<String, CliError> {
     }
 }
 
-fn read_token() -> Result<String, CliError> {
+fn read_token() -> Result<Option<String>, CliError> {
     for key in ["HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"] {
         let Ok(value) = std::env::var(key) else {
             continue;
@@ -478,10 +485,9 @@ fn read_token() -> Result<String, CliError> {
         {
             return Err(fail("INVALID_INPUT", "HF_TOKEN contains whitespace"));
         }
-        return Ok(token.to_string());
+        return Ok(Some(token.to_string()));
     }
-    Err(fail("INVALID_INPUT", "HF_TOKEN is not set")
-        .with_hint("Set HF_TOKEN or HUGGING_FACE_HUB_TOKEN"))
+    Ok(None)
 }
 
 fn url_ok(endpoint: &str, url: &str) -> bool {
@@ -542,14 +548,18 @@ pub(crate) fn hub_agent_config() -> ureq::config::ConfigBuilder<ureq::typestate:
     #[cfg(test)]
     let body_timeout = TEST_BODY_TIMEOUT.with(|timeout| timeout.get().unwrap_or(body_timeout));
 
+    let tls = ureq::tls::TlsConfig::builder();
+    #[cfg(windows)]
+    let tls = tls.provider(ureq::tls::TlsProvider::NativeTls);
+    #[cfg(not(windows))]
+    let tls = tls
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier);
+
     ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .provider(ureq::tls::TlsProvider::NativeTls)
-                .build(),
-        )
+        .tls_config(tls.build())
         .timeout_per_read(Some(body_timeout))
 }
 
@@ -587,7 +597,9 @@ fn http_call(
         builder = builder.header("Content-Type", kind);
     }
     for (key, value) in extra {
-        let safe = !value.contains(token) && !key.contains('\n') && !value.contains('\n');
+        let safe = (token.is_empty() || !value.contains(token))
+            && !key.contains('\n')
+            && !value.contains('\n');
         if safe {
             builder = builder.header(*key, *value);
         }
@@ -643,11 +655,10 @@ fn hub_io(token: &str, detail: &str) -> CliError {
     .with_hint("Check HF_ENDPOINT and network access to the Hub")
 }
 
-fn json_flag(body: &[u8], key: &str) -> bool {
+fn json_flag(body: &[u8], key: &str) -> Option<bool> {
     serde_json::from_slice::<Value>(body)
         .ok()
         .and_then(|value| value.get(key).and_then(Value::as_bool))
-        == Some(true)
 }
 
 fn revision_of(body: &[u8]) -> Result<String, CliError> {
@@ -719,11 +730,17 @@ fn repo_err() -> CliError {
     fail("INVALID_INPUT", "repo must be namespace/name").with_hint("Pass --repo namespace/name")
 }
 
-fn token_rejected() -> CliError {
-    fail("INVALID_INPUT", "Hugging Face rejected the token").with_hint("Check HF_TOKEN")
+pub(crate) fn token_rejected() -> CliError {
+    fail(
+        "INVALID_INPUT",
+        "The Hub repo may be private or gated. Set HF_TOKEN with access to this repo",
+    )
 }
 
 fn http_failure(reply: &Reply) -> CliError {
+    if matches!(reply.status, 401 | 403) {
+        return token_rejected();
+    }
     let detail = scrub("", String::from_utf8_lossy(&reply.body).trim());
     let end = detail.len().min(80);
     fail(
@@ -763,7 +780,10 @@ fn emit(
 fn print_publish(data: &Value) {
     let repo = data["repo_id"].as_str().unwrap_or("");
     let dry_run = data["dry_run"] == true;
-    println!("repo: {repo}\nprivate: true\ndry_run: {dry_run}");
+    println!(
+        "repo: {repo}\nprivate: {}\ndry_run: {dry_run}",
+        data["private"]
+    );
     if let Some(revision) = data["revision"].as_str() {
         println!("revision: {revision}");
     }
@@ -853,9 +873,6 @@ fn list_files(
     let mut files = Vec::new();
     for _ in 0..8 {
         let reply = call(http, "GET", &url, None)?;
-        if reply.status == 401 || reply.status == 403 {
-            return Err(token_rejected());
-        }
         if reply.status == 404 {
             return Err(missing(repo));
         }
@@ -920,12 +937,9 @@ fn download_one(
         return Err(fail("INVALID_INPUT", format!("refusing to pull {name}")));
     }
     let url = format!("{endpoint}/{repo}/resolve/{rev}/{name}");
-    let reply = follow_once(http, call(http, "GET", &url, None)?)?;
+    let reply = follow_once(http, &url, call(http, "GET", &url, None)?)?;
     if reply.status == 404 {
         return Err(missing(repo));
-    }
-    if reply.status == 401 || reply.status == 403 {
-        return Err(token_rejected());
     }
     if reply.status >= 400 {
         return Err(http_failure(&reply));
@@ -937,17 +951,19 @@ fn download_one(
     }
 }
 
-fn follow_once(http: &dyn Hub, reply: Reply) -> Result<Reply, CliError> {
+fn follow_once(http: &dyn Hub, url: &str, reply: Reply) -> Result<Reply, CliError> {
     if !matches!(reply.status, 301 | 302 | 303 | 307 | 308) {
         return Ok(reply);
     }
     let Some(loc) = reply.location.as_deref() else {
         return Err(fail("INVALID_INPUT", "Hub redirect had no URL"));
     };
-    if !(loc.starts_with("https://") || loc.starts_with("http://")) {
-        return Err(fail("INVALID_INPUT", "Hub redirect had no URL"));
-    }
-    let next = http.exchange("GET", loc, None, &[], None)?;
+    let uri = url
+        .parse()
+        .ok()
+        .and_then(|base| crate::encoders::resolve_redirect(&base, loc))
+        .ok_or_else(|| fail("INVALID_INPUT", "invalid Hub redirect"))?;
+    let next = http.exchange("GET", &uri.to_string(), None, &[], None)?;
     if matches!(next.status, 301 | 302 | 303 | 307 | 308) {
         Err(fail("INVALID_INPUT", "Hub redirect was not followed"))
     } else {
@@ -997,9 +1013,6 @@ fn lfs_download(
     .to_string();
     let url = format!("{endpoint}/{repo}.git/info/lfs/objects/batch");
     let reply = call(http, "POST", &url, Some(payload.as_bytes()))?;
-    if reply.status == 401 || reply.status == 403 {
-        return Err(token_rejected());
-    }
     if reply.status >= 400 {
         return Err(http_failure(&reply));
     }
@@ -1135,11 +1148,19 @@ mod tests {
     }
 
     #[test]
-    fn hub_agent_uses_native_tls() {
-        assert_eq!(
-            hub_agent_config().build().tls_config().provider(),
-            ureq::tls::TlsProvider::NativeTls
-        );
+    fn hub_agent_uses_platform_tls_provider() {
+        let config = hub_agent_config().build();
+        let tls = config.tls_config();
+        #[cfg(windows)]
+        assert_eq!(tls.provider(), ureq::tls::TlsProvider::NativeTls);
+        #[cfg(not(windows))]
+        {
+            assert_eq!(tls.provider(), ureq::tls::TlsProvider::Rustls);
+            assert!(matches!(
+                tls.root_certs(),
+                ureq::tls::RootCerts::PlatformVerifier
+            ));
+        }
     }
 
     #[test]
@@ -1269,10 +1290,9 @@ mod tests {
             &client,
             "https://hub.test",
             "ns/demo",
-            &dir,
+            true,
             "art",
-            &files,
-            "card",
+            &load_files(&dir, &files, "card").unwrap(),
         )
         .unwrap();
         assert_eq!(revision, "abc123");
@@ -1302,20 +1322,34 @@ mod tests {
             hits: Mutex::new(vec![]),
             public_repo: true,
         };
-        let err = upload(
-            &blocked,
-            "https://hub.test",
-            "ns/demo",
-            &dir,
-            "art",
-            &[],
-            "card",
-        )
-        .unwrap_err();
+        let err = upload(&blocked, "https://hub.test", "ns/demo", true, "art", &[]).unwrap_err();
         assert!(err.message.contains("not private"));
         let blocked_hits = blocked.hits.lock().unwrap();
         assert!(blocked_hits.iter().all(|hit| !hit.url.contains("/commit/")));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn public_upload_creates_public_repo_and_commits_readme() {
+        let client = Mock {
+            hits: Mutex::new(vec![]),
+            public_repo: false,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        for (name, bytes) in logreg() {
+            fs::write(dir.path().join(name), bytes).unwrap();
+        }
+        fs::write(dir.path().join("README.md"), "# My model").unwrap();
+        let model = prepare_model(dir.path()).unwrap();
+        let (card, _) = card::generate(dir.path(), &model.manifest, None, None).unwrap();
+        let blobs = load_files(dir.path(), &["README.md".into()], &card).unwrap();
+        upload(&client, "https://hub.test", "ns/demo", false, "art", &blobs).unwrap();
+        let hits = client.hits.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&hits[1].body).unwrap()["private"],
+            false
+        );
+        assert!(String::from_utf8_lossy(&hits.last().unwrap().body).contains(&b64(b"# My model")));
     }
 
     struct Remote {

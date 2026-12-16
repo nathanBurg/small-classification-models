@@ -2,7 +2,7 @@
 # Match the channel in rust-toolchain.toml.
 FROM rust:1.85-slim-bookworm AS builder
 
-# Resolve current Bookworm security updates for the native TLS build dependencies.
+# The ort-sys build script downloads ONNX Runtime with native-tls on Linux.
 # hadolint ignore=DL3008
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libssl-dev pkg-config \
@@ -25,10 +25,10 @@ LABEL org.opencontainers.image.title="Small Classification Models" \
       org.opencontainers.image.source="https://github.com/nathanBurg/small-classification-models" \
       org.opencontainers.image.licenses="Apache-2.0"
 
-# Resolve current Bookworm security updates for the native TLS runtime.
+# Keep the base CA bundle. scm uses rustls with the system trust store for Hub HTTPS.
 # hadolint ignore=DL3008
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libssl3 \
+    && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /out/scm /usr/local/bin/scm

@@ -117,8 +117,3 @@ A legacy DINOv2-small export, pinned by the dinov2-small golden-set manifest, is
 | --- | --- | --- | --- |
 | ONNX Runtime 1.22.0 | Statically linked into the `scm` binary via `ort`/`ort-sys` | MIT | [licenses/onnxruntime/](../licenses/onnxruntime) |
 | Apache Arrow `parquet` crate 59.3.3 | Parquet I/O | Apache-2.0 | [licenses/parquet-NOTICE.txt](../licenses/parquet-NOTICE.txt) |
-
-## Prior work by the author
-
-SCM builds on earlier work by Nathan Burg, including
-[clean-img-classification-dataset](https://github.com/nathanBurg/clean-img-classification-dataset).

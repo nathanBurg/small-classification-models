@@ -2,7 +2,8 @@ use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
-use scm_core::CliError;
+use scm_core::{CliError, EncoderSpec, types::EncoderRef};
+use scm_encoders::HfRef;
 use serde_json::{Value, json};
 use ureq::http::{HeaderValue, Request, Uri};
 
@@ -30,8 +31,17 @@ struct Resolved { spec: scm_core::EncoderSpec, unchanged: bool }
 
 #[rustfmt::skip]
 fn resolve_hf(endpoint: &str, hf: &scm_encoders::HfRef, registry: Option<&Path>) -> Result<Resolved, CliError> {
-    let info = hub_json(&format!("{endpoint}/api/models/{}", hf.repo))?;
-    let sha = resolved_sha(endpoint, hf, &info)?;
+    resolve_into(endpoint, hf, registry, None) }
+#[rustfmt::skip] fn resolve_into(endpoint: &str, hf: &HfRef, registry: Option<&Path>, mut staging: Option<&mut Option<scm_sweep::Staged>>) -> Result<Resolved, CliError> {
+    let mut url = format!("{endpoint}/api/models/{}", hf.repo);
+    if let Some(revision) = &hf.revision {
+        url.push_str(&format!("/revision/{revision}"));
+    }
+    let info = hub_json(&url)?;
+    let sha = info["sha"].as_str().unwrap_or("").to_ascii_lowercase();
+    if !is_sha(&sha) || hf.revision.as_deref().is_some_and(|r| is_sha(r) && !r.eq_ignore_ascii_case(&sha)) {
+        return Err(CliError::new("INVALID_INPUT", format!("the Hub did not return the requested commit SHA for {}", hf.repo)));
+    }
     let registry_path = user_registry_path(registry);
     if let Some(spec) = cached_entry(&registry_path, &hf.repo, &sha)? {
         return Ok(Resolved { spec, unchanged: true });
@@ -39,6 +49,7 @@ fn resolve_hf(endpoint: &str, hf: &scm_encoders::HfRef, registry: Option<&Path>)
     let paths = file_paths(endpoint, &hf.repo, &sha, &info)?;
     let onnx_rel = scm_encoders::preflight(&hf.repo, &paths).map_err(crate::embed::core_err)?.to_string();
     let cache = encoder_dest(&scm_encoders::entry_name(&hf.repo), None);
+    let cache = if let Some(ref mut slot) = staging { slot.insert(scm_sweep::Staged::new(&cache, false, &["onnx", "1_Pooling", "model.onnx", "tokenizer.json"])?).path().to_owned() } else { cache };
     let text = |name: &str| -> Result<Option<String>, CliError> {
         if !paths.iter().any(|path| path == name) { return Ok(None); }
         std::fs::read_to_string(stage(&hf.repo, &sha, name, &cache)?).map(Some).map_err(|err| CliError::new("INVALID_INPUT", err.to_string()))
@@ -66,8 +77,98 @@ fn resolve_hf(endpoint: &str, hf: &scm_encoders::HfRef, registry: Option<&Path>)
         },
         onnx_bytes: &onnx_bytes, tokenizer_bytes: &tokenizer_bytes,
     }).map_err(crate::embed::core_err)?;
+    if staging.is_some() { return Ok(Resolved { spec, unchanged: false }); }
     let wrote = scm_encoders::upsert_encoder(&registry_path, &spec).map_err(crate::embed::core_err)?;
     Ok(Resolved { spec, unchanged: !wrote })
+}
+
+fn is_sha(revision: &str) -> bool {
+    revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+// Older sweeps stored the registry key in both name and model_id.
+pub(crate) fn manifest_hf(reference: &EncoderRef) -> Result<Option<HfRef>, CliError> {
+    let mut id = match (&reference.name, &reference.model_id) {
+        (name, _) if name.starts_with("hf:") => name.clone(),
+        (_, id) if id.starts_with("hf:") => id.clone(),
+        (name, id) if name.starts_with("hf-") && id.contains('/') => format!("hf:{id}"),
+        (name, _) if name.starts_with("hf-") && name.contains("--") => {
+            format!("hf:{}", name[3..].replacen("--", "/", 1))
+        }
+        _ => return Ok(None),
+    };
+    let revision = reference.revision.as_str();
+    if !matches!(revision, "" | "unspecified" | "main") && !id.ends_with(&format!("@{revision}")) {
+        id.push('@');
+        id.push_str(revision);
+    }
+    scm_encoders::parse_hf_spec(&id).map_err(crate::embed::core_err)
+}
+
+pub(crate) fn registered_hf(
+    hf: &HfRef,
+    reference: &EncoderRef,
+) -> Result<Option<EncoderSpec>, CliError> {
+    let explicit = std::env::var_os("SCM_ENCODERS_JSON").map(std::path::PathBuf::from);
+    for path in explicit.into_iter().chain([user_registry_path(None)]) {
+        if !path.is_file() {
+            continue;
+        }
+        let specs = scm_encoders::load_registry(&path).map_err(crate::embed::core_err)?;
+        if let Some(spec) = specs.into_iter().find(|s| {
+            s.model_id == hf.repo
+                && s.fingerprint().ok().as_ref() == Some(&reference.fingerprint)
+                && hf
+                    .revision
+                    .as_deref()
+                    .is_none_or(|r| !is_sha(r) || r.eq_ignore_ascii_case(&s.revision))
+        }) {
+            return Ok(Some(spec));
+        }
+    }
+    Ok(None)
+}
+
+#[rustfmt::skip]
+pub(crate) fn predict_encoder(
+    reference: &EncoderRef,
+    json_mode: bool,
+) -> Result<EncoderSpec, CliError> {
+    let hf = manifest_hf(reference)?;
+    let mut pending = None;
+    let spec = if let Some(hf) = &hf {
+        if let Some(spec) = registered_hf(hf, reference)? {
+            spec
+        } else {
+            let message = crate::REDACTOR.text(&format!("Fetching encoder hf:{}", hf.repo), false);
+            if json_mode {
+                crate::progress::emit(true, "predict", "encoder", 0, 1, Some(&message))
+                    .map_err(|e| CliError::new("INTERNAL", e.to_string()))?;
+            } else {
+                eprintln!("{message}");
+            }
+            resolve_into(&crate::hub::read_endpoint()?, hf, None, Some(&mut pending))?.spec
+        }
+    } else {
+        scm_encoders::lookup_encoder(&load_merged(None)?, &reference.name)
+            .map_err(crate::embed::core_err)?
+            .clone()
+    };
+    if !super::safe_encoder_name(&spec.name)
+        || spec.modality != scm_core::Modality::Text
+        || spec.dim != reference.dim
+        || spec.fingerprint().ok().as_ref() != Some(&reference.fingerprint)
+    {
+        return Err(CliError::new(
+            "INVALID_INPUT",
+            "text encoder fingerprint or dimension does not match the model",
+        ));
+    }
+    if hf.is_some() {
+        if let Some(stage) = pending { stage.publish()?; scm_encoders::upsert_encoder(&user_registry_path(None), &spec).map_err(crate::embed::core_err)?; }
+        ensure_files(&spec, &encoder_dest(&spec.name, None))?;
+    }
+    Ok(spec)
 }
 
 #[rustfmt::skip]
@@ -109,20 +210,6 @@ fn user_registry_path(flag: Option<&Path>) -> std::path::PathBuf {
 fn cached_entry(path: &Path, repo: &str, sha: &str) -> Result<Option<scm_core::EncoderSpec>, CliError> {
     if !path.is_file() { return Ok(None); }
     Ok(scm_encoders::load_registry(path).map_err(crate::embed::core_err)?.into_iter().find(|spec| spec.model_id == repo && spec.revision == sha))
-}
-
-#[rustfmt::skip]
-fn resolved_sha(endpoint: &str, hf: &scm_encoders::HfRef, info: &Value) -> Result<String, CliError> {
-    let main_sha = info["sha"].as_str().unwrap_or("");
-    let sha = match hf.revision.as_deref() {
-        None | Some("main" | "master") => main_sha.to_string(),
-        Some(revision) if revision == main_sha => main_sha.to_string(),
-        Some(revision) => hub_json(&format!("{endpoint}/api/models/{}/revision/{revision}", hf.repo))?["sha"].as_str().unwrap_or("").to_string(),
-    };
-    let sha = sha.to_ascii_lowercase();
-    if sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()) { Ok(sha) } else {
-        Err(CliError::new("INVALID_INPUT", format!("the Hub did not return a commit SHA for {}", hf.repo)))
-    }
 }
 
 #[rustfmt::skip]
@@ -186,6 +273,9 @@ fn hub_get(start: &str) -> Result<Vec<u8>, CliError> {
             let mut body = Vec::new();
             std::io::Read::take(response.body_mut().as_reader(), 16 * 1024 * 1024).read_to_end(&mut body).map_err(|err| fail(err.to_string()))?;
             return Ok(body);
+        }
+        if matches!(response.status().as_u16(), 401 | 403) {
+            return Err(crate::hub::token_rejected());
         }
         if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) || hop == 5 {
             return Err(fail(format!("the Hub returned HTTP {} for {}", response.status().as_u16(), uri.path())));

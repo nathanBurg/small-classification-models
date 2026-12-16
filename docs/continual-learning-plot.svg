@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 974 436" font-family="sans-serif" font-size="13" fill="#223047">
+<rect width="100%" height="100%" fill="white"/>
+<text x="22" y="30" font-size="18" font-weight="bold">Accuracy on seen classes</text>
+<g text-anchor="end"><text x="104" y="346">Round</text>
+<text x="104" y="381" fill="#006f65">Disposable (s)</text>
+<text x="104" y="407" fill="#5854ae">Full refit (s)</text></g><path d="M120 310 H934" stroke="#d6dee6"/>
+<text x="104" y="314" text-anchor="end">0%</text><path d="M120 247.5 H934" stroke="#d6dee6"/>
+<text x="104" y="251.5" text-anchor="end">25%</text><path d="M120 185 H934" stroke="#d6dee6"/>
+<text x="104" y="189" text-anchor="end">50%</text><path d="M120 122.5 H934" stroke="#d6dee6"/>
+<text x="104" y="126.5" text-anchor="end">75%</text><path d="M120 60 H934" stroke="#d6dee6"/>
+<text x="104" y="64" text-anchor="end">100%</text><g transform="translate(140,0)" text-anchor="middle"><text y="346">1</text>
+<text y="381" fill="#006f65">0.040428</text><text y="407" fill="#5854ae">0.294000</text></g><g transform="translate(226,0)" text-anchor="middle"><text y="346">2</text>
+<text y="381" fill="#006f65">0.213587</text><text y="407" fill="#5854ae">0.991584</text></g><g transform="translate(312,0)" text-anchor="middle"><text y="346">3</text>
+<text y="381" fill="#006f65">0.456089</text><text y="407" fill="#5854ae">2.736392</text></g><g transform="translate(398,0)" text-anchor="middle"><text y="346">4</text>
+<text y="381" fill="#006f65">0.682566</text><text y="407" fill="#5854ae">5.752031</text></g><g transform="translate(484,0)" text-anchor="middle"><text y="346">5</text>
+<text y="381" fill="#006f65">1.081184</text><text y="407" fill="#5854ae">8.500144</text></g><g transform="translate(570,0)" text-anchor="middle"><text y="346">6</text>
+<text y="381" fill="#006f65">1.852568</text><text y="407" fill="#5854ae">21.062332</text></g><g transform="translate(656,0)" text-anchor="middle"><text y="346">7</text>
+<text y="381" fill="#006f65">2.208824</text><text y="407" fill="#5854ae">24.598483</text></g><g transform="translate(742,0)" text-anchor="middle"><text y="346">8</text>
+<text y="381" fill="#006f65">2.932565</text><text y="407" fill="#5854ae">41.701616</text></g><g transform="translate(828,0)" text-anchor="middle"><text y="346">9</text>
+<text y="381" fill="#006f65">3.725906</text><text y="407" fill="#5854ae">51.381703</text></g><g transform="translate(914,0)" text-anchor="middle"><text y="346">10</text>
+<text y="381" fill="#006f65">5.403044</text><text y="407" fill="#5854ae">65.778648</text></g><circle cx="140" cy="72.02" r="3" fill="#006f65"/><circle cx="226" cy="85.53" r="3" fill="#006f65"/><circle cx="312" cy="90.19" r="3" fill="#006f65"/><circle cx="398" cy="98.02" r="3" fill="#006f65"/><circle cx="484" cy="100.12" r="3" fill="#006f65"/><circle cx="570" cy="105.77" r="3" fill="#006f65"/><circle cx="656" cy="109.16" r="3" fill="#006f65"/><circle cx="742" cy="114.20" r="3" fill="#006f65"/><circle cx="828" cy="114.29" r="3" fill="#006f65"/><circle cx="914" cy="117.31" r="3" fill="#006f65"/><g fill="none" stroke="#006f65" stroke-width="3" stroke-dasharray="none">
+<path d="M300 25 h36"/><polyline points="140,72.02 226,85.53 312,90.19 398,98.02 484,100.12 570,105.77 656,109.16 742,114.20 828,114.29 914,117.31 "/></g>
+<text x="344" y="30" fill="#006f65">Disposable K</text><circle cx="140" cy="72.02" r="3" fill="#b74717"/><circle cx="226" cy="191.13" r="3" fill="#b74717"/><circle cx="312" cy="230.78" r="3" fill="#b74717"/><circle cx="398" cy="250.60" r="3" fill="#b74717"/><circle cx="484" cy="262.48" r="3" fill="#b74717"/><circle cx="570" cy="270.40" r="3" fill="#b74717"/><circle cx="656" cy="276.06" r="3" fill="#b74717"/><circle cx="742" cy="280.31" r="3" fill="#b74717"/><circle cx="828" cy="283.61" r="3" fill="#b74717"/><circle cx="914" cy="286.25" r="3" fill="#b74717"/><g fill="none" stroke="#b74717" stroke-width="3" stroke-dasharray="3 5">
+<path d="M460 25 h36"/><polyline points="140,72.02 226,191.13 312,230.78 398,250.60 484,262.48 570,270.40 656,276.06 742,280.31 828,283.61 914,286.25 "/></g>
+<text x="504" y="30" fill="#b74717">Never retrained</text><circle cx="140" cy="69.52" r="3" fill="#5854ae"/><circle cx="226" cy="78.52" r="3" fill="#5854ae"/><circle cx="312" cy="83.85" r="3" fill="#5854ae"/><circle cx="398" cy="88.51" r="3" fill="#5854ae"/><circle cx="484" cy="91.81" r="3" fill="#5854ae"/><circle cx="570" cy="96.85" r="3" fill="#5854ae"/><circle cx="656" cy="100.80" r="3" fill="#5854ae"/><circle cx="742" cy="104.01" r="3" fill="#5854ae"/><circle cx="828" cy="103.90" r="3" fill="#5854ae"/><circle cx="914" cy="106.11" r="3" fill="#5854ae"/><g fill="none" stroke="#5854ae" stroke-width="3" stroke-dasharray="10 6">
+<path d="M640 25 h36"/><polyline points="140,69.52 226,78.52 312,83.85 398,88.51 484,91.81 570,96.85 656,100.80 742,104.01 828,103.90 914,106.11 "/></g>
+<text x="684" y="30" fill="#5854ae">Full retrain</text></svg>

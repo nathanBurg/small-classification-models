@@ -28,7 +28,6 @@ scm-eval.workspace = true
 scm-sweep.workspace = true
 base64 = "=0.23.1"
 clap.workspace = true
-ureq = { version = "=3.5.1", default-features = false, features = ["native-tls"] }
 ndarray.workspace = true
 safetensors.workspace = true
 serde.workspace = true
@@ -42,6 +41,14 @@ unicode-normalization.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.191"
+
+# Hub HTTPS: rustls (system trust store, no OpenSSL) everywhere except Windows, where
+# native-tls is Schannel and the C compiler ring needs is not required.
+[target.'cfg(windows)'.dependencies]
+ureq = { version = "=3.5.1", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(not(windows))'.dependencies]
+ureq = { version = "=3.5.1", default-features = false, features = ["rustls", "platform-verifier"] }
 
 [dev-dependencies]
 parquet.workspace = true

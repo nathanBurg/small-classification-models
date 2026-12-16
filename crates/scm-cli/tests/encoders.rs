@@ -269,8 +269,8 @@ fn pull_rejects_a_path_shaped_encoder_name() {
 const HUB_TOKEN: &str = "hf_fake_hub_token";
 const HUB_BYTES: &str = "hub-bytes";
 
-fn mock_hub(
-    responses: Vec<(u16, Option<String>, &'static str)>,
+fn mock_hub<B: AsRef<[u8]> + Send + 'static>(
+    responses: Vec<(u16, Option<String>, B)>,
 ) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -289,12 +289,14 @@ fn mock_hub(
             }
             recorded.lock().unwrap().push(head);
             let location = location.map_or_else(String::new, |url| format!("Location: {url}\r\n"));
+            let body = body.as_ref();
             write!(
                 stream,
-                "HTTP/1.1 {status} Mock\r\nConnection: close\r\nContent-Length: {}\r\n{location}\r\n{body}",
+                "HTTP/1.1 {status} Mock\r\nConnection: close\r\nContent-Length: {}\r\n{location}\r\n",
                 body.len()
             )
             .unwrap();
+            stream.write_all(body).unwrap();
         }
     });
     (endpoint, requests)
@@ -501,4 +503,225 @@ fn unknown_modality_is_invalid_input() {
         "Modality must be image, text, audio, tabular, or multimodal"
     );
     assert!(stderr.is_empty());
+}
+
+fn isolated(dir: &Path, endpoint: &str) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_scm"));
+    cmd.current_dir(dir)
+        .env("HOME", dir)
+        .env("SCM_HOME", dir.join("scm"))
+        .env_remove("HF_TOKEN")
+        .env_remove("HUGGING_FACE_HUB_TOKEN")
+        .env_remove("SCM_ENCODERS_JSON")
+        .env_remove("SCM_ENCODERS_DIR")
+        .env_remove("SCM_ENCODER_SRC")
+        .env_remove("SCM_CACHE_DIR")
+        .env("HF_ENDPOINT", endpoint)
+        .env("NO_PROXY", "127.0.0.1");
+    cmd
+}
+
+#[test]
+fn anonymous_pull_and_encoder_denials_explain_hf_token() {
+    let root = tempfile::tempdir().unwrap();
+    let (endpoint, requests) = mock_hub(vec![(401, None, ""), (403, None, "")]);
+    for args in [
+        &["hub", "pull", "org/model", "--out", "model"][..],
+        &["encoders", "add", "hf:org/toy"],
+    ] {
+        let out = isolated(root.path(), &endpoint)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            error.contains("private or gated") && error.contains("HF_TOKEN"),
+            "{error}"
+        );
+    }
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|head| authorization(head).is_none()));
+}
+
+#[cfg(all(feature = "ort", not(windows)))]
+mod text_model {
+    use super::*;
+    use scm_models::{ArtifactStamp, LogregTrainer, Sample, Trainer};
+    use serde_json::json;
+    use std::fs;
+
+    const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+    const CONFIG: &str = r#"{"max_position_embeddings":16}"#;
+    const POOL: &str = r#"{"word_embedding_dimension":2,"pooling_mode_mean_tokens":true}"#;
+    const ONNX: &[u8] = include_bytes!("../../scm-encoders/tests/fixtures/tiny.onnx");
+    const TOKENIZER: &[u8] = include_bytes!("../../scm-encoders/tests/fixtures/tokenizer.json");
+    const PATHS: [&str; 4] = [
+        "config.json",
+        "1_Pooling/config.json",
+        "tokenizer.json",
+        "model.onnx",
+    ];
+
+    fn model(root: &Path, revision: &str) -> scm_core::EncoderSpec {
+        let spec = scm_encoders::entry_from_snapshot(&scm_encoders::Snapshot {
+            repo: "org/toy",
+            revision: SHA,
+            license: "mit",
+            gated: false,
+            paths: &PATHS.map(String::from),
+            configs: scm_encoders::StConfigs {
+                model: Some(CONFIG),
+                pooling: Some(POOL),
+                ..Default::default()
+            },
+            onnx_bytes: ONNX,
+            tokenizer_bytes: TOKENIZER,
+        })
+        .unwrap();
+        let data = Sample {
+            x: vec![1., -0.5, 1.1, -0.55, 1.5, -0.75, 1.6, -0.8],
+            y: vec![0, 0, 1, 1],
+            width: 2,
+            classes: vec!["short".into(), "long".into()],
+            val_x: vec![],
+            val_y: vec![],
+        };
+        let head = LogregTrainer::default().fit(&data, 0).unwrap();
+        let stamp = ArtifactStamp {
+            created_at: "2026-01-01T00:00:00Z".into(),
+            fingerprint: spec.fingerprint().unwrap(),
+            dataset: "full".into(),
+            version: "v1".into(),
+        };
+        let dir = root.join("model");
+        scm_models::write_artifact(&dir, &head, &stamp).unwrap();
+        let path = dir.join("manifest.json");
+        let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        manifest["inference"]["input_modality"] = json!("text");
+        let name = if revision == SHA {
+            "hf:org/toy"
+        } else {
+            &spec.name
+        };
+        manifest["encoders"][0]["name"] = json!(name);
+        manifest["encoders"][0]["model_id"] = json!(spec.name);
+        manifest["encoders"][0]["revision"] = json!(revision);
+        fs::write(path, manifest.to_string()).unwrap();
+        spec
+    }
+
+    fn predict(cmd: &mut Command, fetch: bool) -> Value {
+        let out = cmd
+            .args(["predict", "--model", "model", "hello world", "hello"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let progress = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(progress.lines().count(), usize::from(fetch), "{progress}");
+        let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+        data["data"]["rows"].clone()
+    }
+
+    #[test]
+    fn raw_text_predict_preserves_order_without_dataset_or_cache() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let spec = model(root, "unspecified");
+        scm_encoders::upsert_encoder(&root.join("scm/encoders.json"), &spec).unwrap();
+        let dir = root.join(".cache/scm/encoders").join(&spec.name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("model.onnx"), ONNX).unwrap();
+        fs::write(dir.join("tokenizer.json"), TOKENIZER).unwrap();
+        let rows = predict(&mut isolated(root, "http://127.0.0.1:1"), false);
+        assert_eq!(rows[0]["input"], "hello world");
+        assert_eq!(rows[0]["label"], "long");
+        assert_eq!(rows[1]["label"], "short");
+        assert!(!root.join(".cache/scm/embeddings").exists());
+    }
+
+    #[test]
+    #[rustfmt::skip]
+    fn predict_fetches_pinned_hf_encoder_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let publisher = tempfile::tempdir().unwrap();
+        model(publisher.path(), SHA);
+        let source = publisher.path().join("model");
+        let files = ["features.safetensors", "head.safetensors", "manifest.json"];
+        let tree = json!(files.map(|name| json!({"path":name})));
+        let info = json!({"sha":SHA,"cardData":{"license":"mit"},"siblings":PATHS.map(|p|json!({"rfilename":p}))});
+        let bodies = [
+            tree.to_string().into_bytes(),
+            fs::read(source.join(files[0])).unwrap(),
+            fs::read(source.join(files[1])).unwrap(),
+            fs::read(source.join(files[2])).unwrap(),
+            info.to_string().into_bytes(),
+            CONFIG.as_bytes().to_vec(),
+            POOL.as_bytes().to_vec(),
+            TOKENIZER.to_vec(),
+            ONNX.to_vec(),
+            info.to_string().replace(SHA, &"b".repeat(40)).into_bytes(), CONFIG.into(), POOL.into(), b"{}".to_vec(), ONNX.to_vec(),
+        ];
+        let (endpoint, requests) = mock_hub(bodies.map(|bytes| (200, None, bytes)).into());
+        let out = isolated(root, &endpoint)
+            .args(["hub", "pull", "org/head", "--out", "model"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let rows = predict(&mut isolated(root, &endpoint), true);
+        predict(&mut isolated(root, "http://127.0.0.1:1"), false);
+        let path = source.join(files[2]); fs::write(&path, fs::read_to_string(&path).unwrap().replace(SHA, &"b".repeat(40))).unwrap();
+        let out = isolated(root, &endpoint).args(["predict", "--model"]).arg(&source).arg("hello").output().unwrap();
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("does not match the model"), "{out:?}");
+        let specs = scm_encoders::load_registry(&root.join("scm/encoders.json")).unwrap();
+        assert_eq!(specs[0].revision, SHA);
+        assert_eq!(specs[0].license, "mit");
+        assert_eq!(
+            rows,
+            predict(&mut isolated(root, "http://127.0.0.1:1"), false)
+        );
+        let requests = requests.lock().unwrap();
+        assert!(requests[4].contains(&format!("/api/models/org/toy/revision/{SHA}")));
+        assert!(requests.iter().all(|head| authorization(head).is_none()));
+        for (head, name) in requests[5..].iter().zip(PATHS) {
+            assert!(head.contains(&format!("/org/toy/resolve/{SHA}/{name}")));
+        }
+    }
+
+    #[test]
+    fn generated_card_uses_pinned_license_and_local_results() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let spec = model(root, "unspecified");
+        let card = || {
+            let out = isolated(root, "http://127.0.0.1:1")
+                .args(["--json", "hub", "publish", "model"])
+                .args(["--repo", "org/demo", "--public", "--dry-run"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(result["data"]["private"], false);
+            result["data"]["card"].as_str().unwrap().to_owned()
+        };
+        let empty = card();
+        assert!(empty.contains("see encoder card") && !empty.contains("## Metrics"));
+        scm_encoders::upsert_encoder(&root.join("scm/encoders.json"), &spec).unwrap();
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/leaderboard/sweep");
+        for name in ["sweep.json", "trials.jsonl"] {
+            fs::copy(source.join(name), root.join("model").join(name)).unwrap();
+        }
+        fs::write(
+            root.join("model/evaluate.json"),
+            r#"{"data":{"metrics":{"accuracy":0.75}}}"#,
+        )
+        .unwrap();
+        let card = card();
+        assert!(card.contains("license: \"mit\"") && !card.contains("apache-2.0"));
+        assert!(card.contains("# tiny\n"));
+        assert!(card.contains("| accuracy | 0.75 | evaluate |"));
+        assert!(card.contains("| macro_f1 | 0.0 | leaderboard |"));
+    }
 }

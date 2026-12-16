@@ -12,6 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 cargo fmt --all --check
+scripts/package_release_test.sh
 # Default tests exercise the hash-pinned ONNX Runtime. Keep the all-features
 # build and lint checks for optional backends such as Metal.
 if [[ "${SCM_CI_ORT:-1}" == 0 ]]; then
