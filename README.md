@@ -57,7 +57,7 @@ scm predict --model ./run/model ./new.csv
 ```
 
 See the [command reference](skills/scm/reference.md) and [CLI guide](docs/cli.md). The built binary's help reflects the current Rust flags.
-Try [continual learning with disposable heads](docs/continual-learning.md). Across 5 seeds, a disposable head refit on 20 labels per class ends within about 4 points of a full retrain on CIFAR-100 and within about 2.5 points on CLINC150, in seconds on CPU.
+Try [continual learning with disposable heads](docs/continual-learning.md). Across 5 seeds, a disposable head refit on 20 labels per class ends within about 4 points of a full retrain on CIFAR-100 and within about 2.5 points on CLINC150, in seconds on CPU. The final refit is about 6–12x faster than a full retrain.
 
 ### Segmentation (preview)
 
@@ -110,6 +110,22 @@ The `--encoder` flag defaults to `minilm-l6`, so for an image or tabular dataset
 The tabular encoder passes the feature columns through unchanged, so its dimension is
 the number of feature columns. Audio encoders such as `clap-htsat` are not supported by
 `scm embed` yet and return `NOT_IMPLEMENTED`.
+
+SCM can also use encoders straight from Hugging Face: pass
+`--encoder hf:<org>/<model>`, and optionally append `@<revision>` to pin a revision.
+For text, this works with sentence-transformers models that ship an ONNX export
+(`onnx/model.onnx` or `model.onnx`) with mean or CLS pooling. For images, it works
+with ViT, DINOv2/v3 and SigLIP (including SigLIP2) models that ship an ONNX export
+of the vision encoder with a single `pixel_values` input.
+
+```bash
+scm embed ./dataset --encoder hf:intfloat/multilingual-e5-small
+```
+
+On prompt-injection detection with 100 labeled examples, `intfloat/multilingual-e5-small`
+raised accuracy from 81.03% with the built-in `minilm-l6` default to 94.83% (mean of
+3 runs). The classifier trained in seconds on CPU and is available as
+[nathanb1/scm-prompt-injection-e5-small](https://huggingface.co/nathanb1/scm-prompt-injection-e5-small).
 
 ### Supported model families
 
