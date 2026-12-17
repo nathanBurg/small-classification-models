@@ -31,6 +31,12 @@ pub struct Args {
     seed: u64,
     #[arg(long)]
     out: PathBuf,
+    /// Evidence run: shuffle class arrival order with the seed (shipped example sorts names)
+    #[arg(long)]
+    shuffle_classes: bool,
+    /// Evidence run: comma-separated labels-per-class sweep, evaluated at the final round
+    #[arg(long, value_delimiter = ',')]
+    sweep: Vec<usize>,
 }
 
 #[derive(Default)]
@@ -214,7 +220,15 @@ pub fn run(args: Args) -> Result<()> {
         .into());
     }
     let group = classes.len() / args.rounds;
-    let mut classes = classes.into_iter();
+    let mut order: Vec<(String, Class)> = classes.into_iter().collect();
+    if args.shuffle_classes {
+        SplitMix64::new(args.seed ^ 0x5eed_c1a5_5000_0001).shuffle(&mut order);
+    }
+    let stored: Vec<(String, Vec<Vec<f32>>)> = order
+        .iter()
+        .map(|(l, c)| (l.clone(), c.train.clone()))
+        .collect();
+    let mut classes = order.into_iter();
     let mut small = empty_sample(spec.dim as usize);
     let mut full = empty_sample(spec.dim as usize);
     let mut test = Vec::new();
@@ -270,6 +284,31 @@ pub fn run(args: Args) -> Result<()> {
         rounds.push(result);
     }
     fs::write(args.out.join("plot.svg"), plot(&rounds))?;
+    if !args.sweep.is_empty() {
+        let width = spec.dim as usize;
+        let mut f = fs::File::create(args.out.join("sweep.jsonl"))?;
+        for &k in &args.sweep {
+            let mut sample = empty_sample(width);
+            for (code, (label, train)) in stored.iter().enumerate() {
+                if train.len() < k {
+                    return Err(format!("{label:?} has fewer than {k} train items").into());
+                }
+                sample.classes.push(label.clone());
+                for x in &train[..k] {
+                    sample.x.extend(x.iter().copied().map(f64::from));
+                    sample.y.push(code);
+                }
+            }
+            let (head, seconds) = fit(&sample, args.seed)?;
+            let acc = correct(head.as_ref(), &test) as f64 / test.len() as f64;
+            writeln!(
+                f,
+                "{}",
+                json!({"seed": args.seed, "labels_per_class": k, "labels": sample.y.len(),
+                       "acc_all": acc, "refit_seconds": seconds, "shuffle_classes": args.shuffle_classes})
+            )?;
+        }
+    }
     Ok(())
 }
 
