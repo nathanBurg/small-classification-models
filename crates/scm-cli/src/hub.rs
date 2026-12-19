@@ -82,6 +82,7 @@ pub fn publish(
     let (card, has_card_source) = card::generate(&dir, &loaded.manifest, leaderboard, benchmark)?;
     if card.as_bytes().windows(33).any(|w| w.starts_with(b"hf_") && w[3..].iter().all(u8::is_ascii_alphanumeric)) { return Err(fail("INVALID_INPUT", "Remove the Hugging Face token from README.md before publishing")); }
     let (files, skipped) = collect(&dir, &loaded.manifest.head.file)?;
+    let config = config_bytes(&dir, &loaded.manifest)?;
     let warning = (!has_card_source)
         .then_some("no sweep leaderboard found; the model card uses manifest metrics only");
     let revision = if dry_run {
@@ -101,7 +102,7 @@ pub fn publish(
             &repo,
             private,
             &loaded.manifest.artifact_id,
-            &load_files(&dir, &files, &card)?,
+            &load_files(&dir, &files, &card, &config)?,
         )?)
     };
     emit(
@@ -396,7 +397,7 @@ fn collect(dir: &Path, head: &str) -> Result<(Vec<String>, Vec<String>), CliErro
                 .map(|part| part.to_string_lossy())
                 .collect::<Vec<_>>()
                 .join("/");
-            if rel == "README.md" {
+            if matches!(rel.as_str(), "README.md" | "config.json") {
                 continue;
             }
             if kind.is_file() && allowed(&rel, head) {
@@ -413,6 +414,7 @@ fn collect(dir: &Path, head: &str) -> Result<(Vec<String>, Vec<String>), CliErro
         ));
     }
     keep.push("README.md".into());
+    keep.push("config.json".into());
     keep.sort();
     skip.sort();
     Ok((keep, skip))
@@ -427,22 +429,35 @@ fn allowed(rel: &str, head: &str) -> bool {
             ))
 }
 
+fn config_bytes(dir: &Path, manifest: &scm_core::ModelManifest) -> Result<Vec<u8>, CliError> {
+    let path = dir.join("config.json");
+    if path.try_exists().map_err(|err| io_err(&path, err))? {
+        return checked_file(dir, "config.json");
+    }
+    let mut config = json!({"library_name": "scm", "format": "scm-model"});
+    if let Some(encoder) = manifest.encoders.first() {
+        config["encoder"] = json!(encoder.model_id);
+    }
+    Ok(config.to_string().into_bytes())
+}
+
 fn load_files(
     dir: &Path,
     files: &[String],
     card: &str,
+    config: &[u8],
 ) -> Result<Vec<(String, Vec<u8>)>, CliError> {
     files
         .iter()
-        .map(|name| file_bytes(dir, name, card).map(|bytes| (name.clone(), bytes)))
+        .map(|name| {
+            let bytes = match name.as_str() {
+                "README.md" => card.as_bytes().to_vec(),
+                "config.json" => config.to_vec(),
+                _ => checked_file(dir, name)?,
+            };
+            Ok((name.clone(), bytes))
+        })
         .collect()
-}
-
-fn file_bytes(dir: &Path, name: &str, card: &str) -> Result<Vec<u8>, CliError> {
-    if name == "README.md" {
-        return Ok(card.as_bytes().to_vec());
-    }
-    checked_file(dir, name)
 }
 
 fn checked_file(dir: &Path, name: &str) -> Result<Vec<u8>, CliError> {
@@ -1292,7 +1307,7 @@ mod tests {
             "ns/demo",
             true,
             "art",
-            &load_files(&dir, &files, "card").unwrap(),
+            &load_files(&dir, &files, "card", b"{}").unwrap(),
         )
         .unwrap();
         assert_eq!(revision, "abc123");
@@ -1330,7 +1345,7 @@ mod tests {
     }
 
     #[test]
-    fn public_upload_creates_public_repo_and_commits_readme() {
+    fn public_upload_creates_public_repo_and_commits_readme_and_generated_config() {
         let client = Mock {
             hits: Mutex::new(vec![]),
             public_repo: false,
@@ -1342,14 +1357,44 @@ mod tests {
         fs::write(dir.path().join("README.md"), "# My model").unwrap();
         let model = prepare_model(dir.path()).unwrap();
         let (card, _) = card::generate(dir.path(), &model.manifest, None, None).unwrap();
-        let blobs = load_files(dir.path(), &["README.md".into()], &card).unwrap();
+        let (files, _) = collect(dir.path(), &model.manifest.head.file).unwrap();
+        let config = config_bytes(dir.path(), &model.manifest).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&config).unwrap(),
+            json!({"library_name": "scm", "format": "scm-model", "encoder": "scm/synthetic"})
+        );
+        assert!(!dir.path().join("config.json").exists());
+        let blobs = load_files(dir.path(), &files, &card, &config).unwrap();
         upload(&client, "https://hub.test", "ns/demo", false, "art", &blobs).unwrap();
         let hits = client.hits.lock().unwrap();
         assert_eq!(
             serde_json::from_slice::<Value>(&hits[1].body).unwrap()["private"],
             false
         );
-        assert!(String::from_utf8_lossy(&hits.last().unwrap().body).contains(&b64(b"# My model")));
+        let commit = String::from_utf8_lossy(&hits.last().unwrap().body);
+        assert!(commit.contains(&b64(b"# My model")));
+        assert!(commit.contains(&b64(&config)));
+    }
+
+    #[test]
+    fn publish_preserves_existing_config_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, bytes) in logreg() {
+            fs::write(dir.path().join(name), bytes).unwrap();
+        }
+        let existing = b"{ \"custom\": true }\n";
+        fs::write(dir.path().join("config.json"), existing).unwrap();
+        let model = prepare_model(dir.path()).unwrap();
+        let (files, skipped) = collect(dir.path(), &model.manifest.head.file).unwrap();
+        assert!(skipped.is_empty());
+        let config = config_bytes(dir.path(), &model.manifest).unwrap();
+        let blobs = load_files(dir.path(), &files, "card", &config).unwrap();
+        let configs: Vec<_> = blobs
+            .iter()
+            .filter(|(name, _)| name == "config.json")
+            .collect();
+        assert_eq!(configs.len(), 1);
+        assert_eq!(configs[0].1, existing);
     }
 
     struct Remote {
@@ -1498,10 +1543,12 @@ mod tests {
         let dest = dir.join("out");
         fs::create_dir_all(&dest).unwrap();
         let mut hub = remote(logreg());
+        hub.files.push(("config.json".into(), b"{}".to_vec()));
         hub.redirect = true;
         let id = fetch(&hub, "https://hub.test", "ns/demo", Some("rev-1"), &dest).unwrap();
         assert_eq!(id, "scm-model-01M6AVK2TTJHF5810K42SM032R");
         assert!(!dest.join(".env").exists());
+        assert!(!dest.join("config.json").exists());
         assert_eq!(fs::read(dest.join("README.md")).unwrap(), b"card\n");
         let hits = hub.hits.lock().unwrap();
         assert!(hits.iter().any(|hit| hit.contains("/tree/rev-1")));

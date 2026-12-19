@@ -19,6 +19,10 @@ Publishing requires a write token and defaults to private. Use `--public`
 to create a public repo or update an existing public repo. SCM leaves
 existing visibility unchanged. Review the upload with `--dry-run` first.
 
+SCM includes `config.json` so Hugging Face can count downloads. It uploads
+an existing file unchanged or generates one in memory using the first
+encoder's `model_id` from the manifest when available.
+
 A model's `README.md` becomes its card. Without one, SCM generates a card
 from benchmark results or the manifest. For a manifest card, SCM fills
 missing metrics from `evaluate.json` in the model directory and then the

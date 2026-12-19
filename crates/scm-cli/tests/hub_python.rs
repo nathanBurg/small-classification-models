@@ -3,7 +3,20 @@ use std::{fs, path::Path, process::Command};
 
 #[test]
 fn hub_publish_dry_run_matches_golden() {
-    let expected: Value = serde_json::from_str(include_str!("fixtures/oracle/hub.json")).unwrap();
+    let mut expected: Value =
+        serde_json::from_str(include_str!("fixtures/oracle/hub.json")).unwrap();
+    // The frozen Python CLI predates config.json in the publish file list.
+    for key in ["without_board", "with_board", "benchmark", "leaky", "repro"] {
+        expected[key]["data"]["files"]
+            .as_array_mut()
+            .unwrap()
+            .insert(1, "config.json".into());
+    }
+    expected["plain"][0] = expected["plain"][0]
+        .as_str()
+        .unwrap()
+        .replacen("README.md\n", "README.md\nconfig.json\n", 1)
+        .into();
     let scratch = tempfile::tempdir().unwrap();
     let cwd = scratch.path();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
