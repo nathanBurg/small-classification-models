@@ -155,7 +155,7 @@ fn upload(
     blobs: &[(String, Vec<u8>)],
 ) -> Result<String, CliError> {
     let info = call(http, "GET", &format!("{endpoint}/api/models/{repo}"), None)?;
-    if info.status == 404 {
+    let created_repo = if info.status == 404 {
         let Some((org, name)) = repo.split_once('/') else {
             return Err(repo_err());
         };
@@ -173,6 +173,7 @@ fn upload(
         if created.status >= 400 {
             return Err(http_failure(&created));
         }
+        true
     } else if info.status >= 400 {
         return Err(http_failure(&info));
     } else if json_flag(&info.body, "private") != Some(private) {
@@ -184,7 +185,28 @@ fn upload(
                 "repo is not public"
             },
         ));
-    }
+    } else {
+        false
+    };
+    let committed = commit_files(http, endpoint, repo, artifact_id, blobs).map_err(|mut err| {
+        if created_repo {
+            err.message = format!(
+                "Repo {repo} was created on the Hub but is empty. {}",
+                err.message
+            );
+        }
+        err
+    })?;
+    revision_of(&committed.body)
+}
+
+fn commit_files(
+    http: &dyn Hub,
+    endpoint: &str,
+    repo: &str,
+    artifact_id: &str,
+    blobs: &[(String, Vec<u8>)],
+) -> Result<Reply, CliError> {
     let modes = preupload(http, endpoint, repo, blobs)?;
     let summary = format!("Publish SCM artifact {artifact_id}");
     let mut payload =
@@ -208,7 +230,7 @@ fn upload(
     if committed.status >= 400 {
         return Err(http_failure(&committed));
     }
-    revision_of(&committed.body)
+    Ok(committed)
 }
 
 fn preupload(
@@ -219,7 +241,13 @@ fn preupload(
 ) -> Result<std::collections::HashMap<String, String>, CliError> {
     let listed: Vec<_> = blobs
         .iter()
-        .map(|(path, bytes)| json!({"path": path, "size": bytes.len()}))
+        .map(|(path, bytes)| {
+            json!({
+                "path": path,
+                "size": bytes.len(),
+                "sample": b64(&bytes[..bytes.len().min(512)]),
+            })
+        })
         .collect();
     let body = json!({"files": listed}).to_string();
     let url = format!("{endpoint}/api/models/{repo}/preupload/main");
@@ -1228,13 +1256,20 @@ mod tests {
         url: String,
         body: Vec<u8>,
     }
+    #[derive(Default)]
     struct Mock {
         hits: Mutex<Vec<Hit>>,
         public_repo: bool,
+        fail_at: Option<&'static str>,
     }
 
-    fn answer(public_repo: bool, method: &str, url: &str) -> (u16, &'static str) {
+    fn answer(public_repo: bool, method: &str, url: &str, body: &[u8]) -> (u16, &'static str) {
         if url.contains("/preupload/") {
+            let request: Value = serde_json::from_slice(body).unwrap();
+            let files = request["files"].as_array().unwrap();
+            if files.iter().any(|file| !file["sample"].is_string()) {
+                return (400, "expected string at files[].sample");
+            }
             return (
                 200,
                 r#"{"files":[{"path":"head.safetensors","uploadMode":"lfs"}]}"#,
@@ -1272,7 +1307,11 @@ mod tests {
                 url: url.into(),
                 body: body.unwrap_or_default().to_vec(),
             });
-            let (status, text) = answer(self.public_repo, method, url);
+            let (status, text) = if self.fail_at.is_some_and(|path| url.ends_with(path)) {
+                (500, "upload failed")
+            } else {
+                answer(self.public_repo, method, url, body.unwrap_or_default())
+            };
             Ok(Reply {
                 status,
                 body: text.as_bytes().to_vec(),
@@ -1291,16 +1330,60 @@ mod tests {
     }
 
     #[test]
+    fn publish_samples_the_first_512_bytes_of_each_file() {
+        let client = Mock::default();
+        let mut large = vec![0xff; 512];
+        large.push(0);
+        let blobs = [
+            ("README.md".into(), b"card".to_vec()),
+            ("config.json".into(), vec![]),
+            ("head.safetensors".into(), large),
+        ];
+        upload(&client, "https://hub.test", "ns/demo", true, "art", &blobs).unwrap();
+        let hits = client.hits.lock().unwrap();
+        let request = hits
+            .iter()
+            .find(|hit| hit.url.ends_with("/preupload/main"))
+            .unwrap();
+        assert_eq!(request.method, "POST");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&request.body).unwrap()["files"],
+            json!([
+                {"path": "README.md", "size": 4, "sample": "Y2FyZA=="},
+                {"path": "config.json", "size": 0, "sample": ""},
+                {"path": "head.safetensors", "size": 513, "sample": b64(&[0xff; 512])},
+            ])
+        );
+    }
+
+    #[test]
+    fn upload_failure_reports_an_empty_repo_only_after_creation() {
+        let blobs = [("head.safetensors".into(), b"abc".to_vec())];
+        for path in ["/preupload/main", "/info/lfs/objects/batch", "/commit/main"] {
+            for existing in [false, true] {
+                let client = Mock {
+                    public_repo: existing,
+                    fail_at: Some(path),
+                    ..Mock::default()
+                };
+                let err = upload(&client, "https://hub.test", "ns/demo", false, "art", &blobs)
+                    .unwrap_err();
+                assert_eq!(err.code, "INVALID_INPUT");
+                assert!(err.message.contains("HTTP 500 upload failed"));
+                assert_eq!(err.message.contains("created"), !existing);
+                assert_eq!(err.message.contains("empty"), !existing);
+            }
+        }
+    }
+
+    #[test]
     fn safetensors_are_lfs_and_public_repos_are_refused() {
         let dir = std::env::temp_dir().join(format!("scm-hub-unit-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("head.safetensors"), b"abc").unwrap();
         let files = vec!["head.safetensors".into(), "README.md".into()];
-        let client = Mock {
-            hits: Mutex::new(vec![]),
-            public_repo: false,
-        };
+        let client = Mock::default();
         let revision = upload(
             &client,
             "https://hub.test",
@@ -1334,8 +1417,8 @@ mod tests {
         assert!(hits.iter().any(|hit| hit.url.contains("/preupload/")));
         drop(hits);
         let blocked = Mock {
-            hits: Mutex::new(vec![]),
             public_repo: true,
+            ..Mock::default()
         };
         let err = upload(&blocked, "https://hub.test", "ns/demo", true, "art", &[]).unwrap_err();
         assert!(err.message.contains("not private"));
@@ -1346,10 +1429,7 @@ mod tests {
 
     #[test]
     fn public_upload_creates_public_repo_and_commits_readme_and_generated_config() {
-        let client = Mock {
-            hits: Mutex::new(vec![]),
-            public_repo: false,
-        };
+        let client = Mock::default();
         let dir = tempfile::tempdir().unwrap();
         for (name, bytes) in logreg() {
             fs::write(dir.path().join(name), bytes).unwrap();
