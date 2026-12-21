@@ -325,11 +325,16 @@ Resolves a Hugging Face encoder into the user registry
 (`--registry`, or `$SCM_HOME/encoders.json`). Each entry pins the commit,
 file hashes and ONNX input and output names. Sentence-transformers text
 entries use mean or CLS pooling and L2 normalization when a Normalize module
-is present.
+is present. For the sequence length, SCM checks `sentence_bert_config.json`
+(`max_seq_length`) first, then `tokenizer_config.json` (`model_max_length`),
+then `config.json` (`max_position_embeddings`). It uses the first whole
+number from 1 through 1,000,000 and defaults to 512 tokens if none qualifies.
 
 For ViT, DINOv2, DINOv3 ViT, SigLIP and SigLIP2, SCM reads `config.json`
-and `preprocessor_config.json`. It applies the configured resize, center
-crop and RGB normalization. A fixed square size resizes the entire image.
+and `preprocessor_config.json`. Multimodal models can supply dimensions and
+image size in `vision_config`, with top-level values filling missing fields.
+SCM applies the configured resize, center crop and RGB normalization.
+A fixed square size resizes the entire image.
 `shortest_edge` preserves the aspect ratio. By default SCM uses
 `pooler_output` or `image_embeds` when available. With only
 `last_hidden_state`, it takes CLS for ViT and DINO or averages the patches

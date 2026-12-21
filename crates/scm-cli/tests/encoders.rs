@@ -637,6 +637,56 @@ mod external_data {
     }
 
     #[test]
+    fn rejected_add_removes_downloads_and_new_cache_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let invalid_pool = r#"{"pooling_mode_max_tokens":true}"#;
+        let bodies = [
+            model_info(),
+            CONFIG.into(),
+            invalid_pool.into(),
+            TOKENIZER.into(),
+            ONNX.into(),
+        ];
+        let (endpoint, _) = mock_hub(bodies.map(|body| (200, None, body)).into());
+        let output = isolated(root.path(), &endpoint)
+            .args(["--json", "encoders", "add", "hf:org/toy"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(5), "{output:?}");
+        let body: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(
+            body["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("unsupported sentence-transformers pooling")
+        );
+        assert!(!root.path().join(".cache").exists());
+        assert!(!root.path().join("scm/encoders.json").exists());
+    }
+
+    #[test]
+    fn failed_registry_write_restores_previous_cache_tree() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let cache = root.join(".cache/scm/encoders");
+        let dir = cache.join("hf-org--toy");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("config.json"), "previous config").unwrap();
+        // A directory at the registry path makes its final rename fail, even as root.
+        fs::create_dir_all(root.join("scm/encoders.json")).unwrap();
+
+        let (endpoint, requests) = serve_snapshot();
+        add(root, &endpoint, false);
+        assert_eq!(requests.lock().unwrap().len(), 6);
+        assert_eq!(
+            fs::read(dir.join("config.json")).unwrap(),
+            b"previous config"
+        );
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(cache).unwrap().count(), 1);
+    }
+
+    #[test]
     fn add_downloads_external_data_and_checks_the_cache_on_reuse() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -681,6 +731,7 @@ mod external_data {
                 .unwrap()
                 .contains(&format!("sha256 mismatch for {DATA}"))
         );
+        assert_eq!(fs::read(dir.join(DATA)).unwrap(), b"damaged!");
         fs::remove_file(dir.join(DATA)).unwrap();
         let (endpoint, _) = mock_hub(vec![(200, None, model_info()), (404, None, vec![])]);
         assert!(
@@ -697,6 +748,12 @@ mod external_data {
         #[cfg(not(all(feature = "ort", not(windows))))]
         add(root, &endpoint, true);
         assert_eq!(fs::read(dir.join(DATA)).unwrap(), WEIGHTS);
+
+        // A registry hit may still need to download every pinned file.
+        fs::remove_dir_all(root.join(".cache")).unwrap();
+        let (endpoint, _) = mock_hub(vec![(200, None, model_info()), (404, None, vec![])]);
+        add(root, &endpoint, false);
+        assert!(!root.join(".cache").exists());
     }
 
     #[test]

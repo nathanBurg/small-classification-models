@@ -497,7 +497,7 @@ fn detect_text(repo: &str, configs: StConfigs<'_>) -> Result<TextDetect, Error> 
                 "{repo} is missing word_embedding_dimension and config.json hidden_size"
             ))
         })?;
-    let max_length = max_length(repo, configs)?;
+    let max_length = max_length(configs)?;
     let normalize = match configs.modules {
         Some(text) => modules_normalize(text)?,
         None => false,
@@ -554,25 +554,28 @@ fn modules_normalize(text: &str) -> Result<bool, Error> {
     }))
 }
 
-fn max_length(repo: &str, configs: StConfigs<'_>) -> Result<u32, Error> {
-    if let Some(value) =
-        json_object(configs.sentence_bert).and_then(|value| bounded_u32(&value, "max_seq_length"))
-    {
-        return Ok(value);
+fn max_length(configs: StConfigs<'_>) -> Result<u32, Error> {
+    for (contents, name, key) in [
+        (
+            configs.sentence_bert,
+            "sentence_bert_config.json",
+            "max_seq_length",
+        ),
+        (
+            configs.tokenizer,
+            "tokenizer_config.json",
+            "model_max_length",
+        ),
+        (configs.model, "config.json", "max_position_embeddings"),
+    ] {
+        if let Some(text) = contents {
+            let config = json_value(name, text)?;
+            if let Some(length) = json_u32(&config, key).filter(|n| *n <= 1_000_000) {
+                return Ok(length);
+            }
+        }
     }
-    if let Some(value) =
-        json_object(configs.tokenizer).and_then(|value| bounded_u32(&value, "model_max_length"))
-    {
-        return Ok(value);
-    }
-    if let Some(value) =
-        json_object(configs.model).and_then(|value| bounded_u32(&value, "max_position_embeddings"))
-    {
-        return Ok(value);
-    }
-    Err(invalid(format!(
-        "{repo} has no max sequence length in sentence_bert_config.json, tokenizer_config.json, or config.json"
-    )))
+    Ok(512)
 }
 
 fn onnx_missing_message(repo: &str) -> String {
@@ -600,10 +603,6 @@ fn json_object(text: Option<&str>) -> Option<serde_json::Value> {
 
 fn json_u32(value: &serde_json::Value, key: &str) -> Option<u32> {
     value.get(key).and_then(positive_u32)
-}
-
-fn bounded_u32(value: &serde_json::Value, key: &str) -> Option<u32> {
-    json_u32(value, key).filter(|length| (1..=8192).contains(length))
 }
 
 fn positive_u32(value: &serde_json::Value) -> Option<u32> {
@@ -955,6 +954,30 @@ mod tests {
     }
 
     #[test]
+    fn siglip_uses_vision_fields_with_per_field_top_level_fallback() {
+        for (model, dim, size) in [
+            (
+                r#"{"model_type":"siglip","hidden_size":4,"image_size":128,"vision_config":{"hidden_size":8,"image_size":224}}"#,
+                8,
+                224,
+            ),
+            (
+                r#"{"model_type":"siglip","image_size":128,"vision_config":{"hidden_size":8}}"#,
+                8,
+                128,
+            ),
+            (
+                r#"{"model_type":"siglip2","hidden_size":4,"vision_config":{"image_size":224}}"#,
+                4,
+                224,
+            ),
+        ] {
+            let spec = image_entry(model, "{}", "last_hidden_state").unwrap();
+            assert_eq!((spec.dim, spec.resolution), (dim, Some(size)));
+        }
+    }
+
+    #[test]
     fn image_entry_rejects_invalid_output_names() {
         let model = r#"{"model_type":"vit","hidden_size":8,"image_size":224}"#;
         for output in ["vision.last_hidden_state", "1last_hidden_state"] {
@@ -1090,6 +1113,37 @@ mod tests {
         let mut both = paths("model.onnx");
         both.push("onnx/model.onnx".into());
         assert_eq!(preflight("org/toy", &both).unwrap(), "onnx/model.onnx");
+    }
+
+    #[test]
+    fn text_sequence_length_uses_the_first_usable_config() {
+        let resolve = |sentence_bert, tokenizer, model| {
+            max_length(StConfigs {
+                sentence_bert,
+                tokenizer,
+                model,
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        let model = Some(r#"{"max_position_embeddings":1024}"#);
+        let tokenizer = Some(r#"{"model_max_length":32768}"#);
+        assert_eq!(
+            resolve(Some(r#"{"max_seq_length":128}"#), tokenizer, model),
+            128
+        );
+        assert_eq!(resolve(None, tokenizer, None), 32768);
+        for invalid in [
+            r#"{"model_max_length":1000000000000000019884624838656}"#,
+            r#"{"model_max_length":1e30}"#,
+            r#"{"model_max_length":1000001}"#,
+            r#"{"model_max_length":1.5}"#,
+            r#"{"model_max_length":0}"#,
+        ] {
+            assert_eq!(resolve(None, Some(invalid), model), 1024);
+            assert_eq!(resolve(None, Some(invalid), None), 512);
+        }
+        assert_eq!(resolve(None, None, Some("{}")), 512);
     }
 
     #[test]

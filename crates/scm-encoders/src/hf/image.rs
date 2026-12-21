@@ -114,7 +114,7 @@ fn stats(processor: &Value, name: &str, default: [f64; 3]) -> Result<Vec<String>
 }
 
 fn preprocess(
-    vision: &Value,
+    image_size: &Value,
     p: &Value,
     family: Family,
 ) -> Result<(ImagePreprocess, u32, bool), Error> {
@@ -127,16 +127,14 @@ fn preprocess(
             "expected preprocessor_config.json with 1/255 rescaling",
         ));
     }
-    let size = p.get("size").unwrap_or(&vision["image_size"]);
+    let size = p.get("size").unwrap_or(image_size);
     let resize = (p["do_resize"] != false).then(|| side(size)).transpose()?;
     let crop = p["do_center_crop"]
         .as_bool()
         .unwrap_or(!p["crop_size"].is_null())
-        .then(|| side(p.get("crop_size").unwrap_or(&vision["image_size"])))
+        .then(|| side(p.get("crop_size").unwrap_or(image_size)))
         .transpose()?;
-    let resolution = crop
-        .or(resize)
-        .map_or_else(|| side(&vision["image_size"]), Ok)?;
+    let resolution = crop.or(resize).map_or_else(|| side(image_size), Ok)?;
     let square = resize.is_some()
         && size.get("shortest_edge").is_none()
         && (!size.is_number() || crop.is_none());
@@ -229,7 +227,8 @@ pub(super) fn detect(snap: &Snapshot<'_>) -> Result<Detected, Error> {
     let vision = config.get("vision_config").unwrap_or(&config);
     let family = family(&config, vision)?;
     let p = json_value("preprocessor_config.json", processor)?;
-    let (preprocess, resolution, square) = preprocess(vision, &p, family)?;
+    let image_size = vision.get("image_size").unwrap_or(&config["image_size"]);
+    let (preprocess, resolution, square) = preprocess(image_size, &p, family)?;
     let graph = onnx_io_names(snap.onnx_bytes)?;
     let [input] = graph.inputs.as_slice() else {
         return Err(invalid(format!(
@@ -238,15 +237,14 @@ pub(super) fn detect(snap: &Snapshot<'_>) -> Result<Detected, Error> {
         )));
     };
     let (pooling, output) = pooling(&config, vision, family, &graph)?;
-    let mut dim = json_u32(vision, "hidden_size");
+    let vision_u32 = |key| json_u32(vision, key).or_else(|| json_u32(&config, key));
+    let mut dim = vision_u32("hidden_size");
     if output == "image_embeds" {
-        dim = json_u32(vision, "projection_dim")
-            .or_else(|| json_u32(&config, "projection_dim"))
-            .or(dim);
+        dim = vision_u32("projection_dim").or(dim);
     }
     let dim = dim.ok_or_else(|| invalid("image config.json is missing hidden_size"))?;
     let mut extra = json!({"onnx_pixel_values": input, "resize_square": square});
-    if let Some(n) = json_u32(vision, "num_register_tokens") {
+    if let Some(n) = vision_u32("num_register_tokens") {
         extra["n_register_tokens"] = json!(n);
     }
     Ok(Detected {

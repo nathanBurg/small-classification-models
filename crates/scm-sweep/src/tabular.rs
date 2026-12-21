@@ -940,6 +940,35 @@ fn internal(error: serde_json::Error) -> CliError {
     CliError::new("INTERNAL", error.to_string())
 }
 
+// Remove only directories this operation actually created, and only while empty.
+#[derive(Default)]
+struct CreatedParents(Vec<PathBuf>);
+
+impl CreatedParents {
+    fn create(&mut self, parent: &Path) -> std::io::Result<()> {
+        if parent.is_dir() {
+            return Ok(());
+        }
+        if let Some(ancestor) = parent.parent() {
+            self.create(ancestor)?;
+        }
+        match std::fs::create_dir(parent) {
+            Ok(()) => self.0.push(parent.to_owned()),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && parent.is_dir() => {}
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    }
+}
+
+impl Drop for CreatedParents {
+    fn drop(&mut self) {
+        for path in self.0.iter().rev() {
+            let _ = std::fs::remove_dir(path);
+        }
+    }
+}
+
 /// A run staged next to `--out`. Dropping it unpublished removes the temp dir.
 pub struct Staged {
     out: PathBuf,
@@ -949,6 +978,7 @@ pub struct Staged {
     _lock: std::fs::File,
     // A lock file this run created, removed again if the run does not publish.
     new_lock: Option<PathBuf>,
+    parents: CreatedParents,
 }
 
 impl Staged {
@@ -958,7 +988,8 @@ impl Staged {
         let (Some(parent), Some(name)) = (out.parent(), out.file_name().and_then(|name| name.to_str())) else {
             return Err(err("INVALID_INPUT", "--out must name a directory"));
         };
-        std::fs::create_dir_all(parent).map_err(|error| lift(error.into()))?;
+        let mut parents = CreatedParents::default();
+        parents.create(parent).map_err(|error| lift(error.into()))?;
         let lock_path = parent.join(format!(".{name}.lock"));
         let new_lock = (!lock_path.exists()).then(|| lock_path.clone());
         let lock = open_lock(&lock_path)?;
@@ -970,6 +1001,7 @@ impl Staged {
             published: false,
             _lock: lock,
             new_lock,
+            parents,
         };
         // As Python: copy an existing `--out` so the replacement keeps its other files.
         if out.is_dir() {
@@ -998,22 +1030,40 @@ impl Staged {
     }
 
     /// Swap the staged run into `--out`, restoring the previous `--out` if the swap fails.
-    pub fn publish(mut self) -> Result<(), CliError> {
+    pub fn publish(self) -> Result<(), CliError> {
+        self.publish_with(|| Ok(()))
+    }
+
+    /// Keep the previous output until a related update (such as a registry write) succeeds.
+    pub fn publish_with<T>(mut self, finish: impl FnOnce() -> Result<T, CliError>) -> Result<T, CliError> {
         let failed = |error: std::io::Error| err("TRAIN_FAILED", format!("could not replace {}: {error}", self.out.display()));
-        if self.out.exists() {
+        let backup = if self.out.try_exists().map_err(failed)? {
             let name = self.out.file_name().and_then(|name| name.to_str()).unwrap_or("out");
             let backup = self.out.with_file_name(format!(".{name}.replacing-{}", std::process::id()));
             std::fs::rename(&self.out, &backup).map_err(failed)?;
-            if let Err(error) = std::fs::rename(&self.dir, &self.out) {
-                let _ = std::fs::rename(&backup, &self.out);
-                return Err(failed(error));
-            }
-            let _ = std::fs::remove_dir_all(backup);
+            Some(backup)
         } else {
-            std::fs::rename(&self.dir, &self.out).map_err(failed)?;
+            None
+        };
+        let result = std::fs::rename(&self.dir, &self.out).map_err(failed).and_then(|()| {
+            let result = finish();
+            if result.is_err() {
+                std::fs::rename(&self.out, &self.dir).map_err(failed)?;
+            }
+            result
+        });
+        if let Some(backup) = backup {
+            if result.is_err() {
+                std::fs::rename(backup, &self.out).map_err(failed)?;
+            } else {
+                let _ = std::fs::remove_dir_all(backup);
+            }
         }
-        self.published = true;
-        Ok(())
+        self.published = result.is_ok();
+        if self.published {
+            self.parents.0.clear();
+        }
+        result
     }
 }
 
@@ -1072,8 +1122,8 @@ fn open_lock(path: &Path) -> Result<std::fs::File, CliError> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        // No sharing: a second run cannot open the lock file.
-        options.share_mode(0);
+        // Allow cleanup while the handle is live. A second writer still cannot open the lock.
+        options.share_mode(4); // FILE_SHARE_DELETE
     }
     let lock = options.open(path).map_err(|error| err("TRAIN_FAILED", format!("could not lock {}: {error}", path.display())))?;
     #[cfg(unix)]
