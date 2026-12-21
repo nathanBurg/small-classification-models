@@ -144,6 +144,27 @@ retrain. It still reproduces with the default flags.
 
 ![Accuracy on seen classes by round, mean of 5 seeds with ±1 sd bands](assets/continual-learning-5seed.png)
 
+### Refit time
+
+Final-round refit times are approximate (mean ± sd over 5 seeds on a shared Linux
+machine with an Intel Xeon, 8 logical cores and 16 GB RAM).
+
+| Setup | Disposable head refit (s) | Full retrain (s) | Speedup |
+| --- | --- | --- | --- |
+| CIFAR-100 sorted, round 10 | 5.54 ± 0.56 | 66.74 ± 0.83 | 12.0x |
+| CIFAR-100 shuffled, round 10 | 6.04 ± 0.78 | 68.18 ± 1.60 | 11.3x |
+| CLINC150, round 15 | 8.72 ± 1.15 | 51.71 ± 2.93 | 5.9x |
+
+![Accuracy and refit time per round](assets/continual-learning-accuracy-and-time.png)
+
+Top row: accuracy per round. Bottom row: refit time per round (log scale). Bands show ±1 sd over 5 seeds.
+
+SCM embeds each example once at ingestion. Refits use only the stored embeddings
+fetched by ID, and fetching takes under 0.1% of fit time. On an Apple M5 Max,
+fitting the logistic-regression head took about 1 s at 1,000 vectors, 16–25 s at
+10,000 and 141–226 s at 100,000 (mean of 3 runs). Refits are fast up to roughly
+10,000 labeled vectors today. Work on faster fits for larger sets is underway.
+
 ### Equal label budget
 
 The disposable head and the full retrain use the same trainer: SCM's logistic
