@@ -78,6 +78,7 @@ Thumbs.db
 *.host_measurements.json
 *.onnx
 !crates/scm-encoders/tests/fixtures/tiny-image.onnx
+!crates/scm-encoders/tests/fixtures/tiny-external.onnx
 *.bin
 !crates/scm-encoders/tests/fixtures/audio/*.bin
 !tests/golden/encoders/minilm-l6/embeddings.bin

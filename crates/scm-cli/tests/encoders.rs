@@ -545,6 +545,252 @@ fn anonymous_pull_and_encoder_denials_explain_hf_token() {
     assert!(requests.iter().all(|head| authorization(head).is_none()));
 }
 
+mod external_data {
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+
+    const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+    const GRAPH: &str = "onnx/model.onnx";
+    const DATA: &str = "onnx/model.onnx_data";
+    const ONNX: &[u8] = include_bytes!("../../scm-encoders/tests/fixtures/tiny-external.onnx");
+    const TOKENIZER: &[u8] = include_bytes!("../../scm-encoders/tests/fixtures/tokenizer.json");
+    const POOL: &str = r#"{"word_embedding_dimension":2,"pooling_mode_mean_tokens":true}"#;
+    const CONFIG: &str = r#"{"max_position_embeddings":16}"#;
+    // The external fixture stores tiny.onnx's W matrix (0.5, -0.25) in this file.
+    const WEIGHTS: &[u8] = &[0, 0, 0, 63, 0, 0, 128, 190];
+
+    fn add(root: &Path, endpoint: &str, success: bool) -> Value {
+        let output = isolated(root, endpoint)
+            .args(["--json", "encoders", "add", "hf:org/toy"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), success, "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    #[cfg(all(feature = "ort", not(windows)))]
+    fn embed(root: &Path, endpoint: &str, encoder: &str, local: Option<(&Path, &Path)>) {
+        let dataset = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../scm-data/tests/fixtures/oracle/classification");
+        let mut cmd = isolated(root, endpoint);
+        cmd.arg("embed").arg(dataset).args(["--encoder", encoder]);
+        if let Some((registry, dir)) = local {
+            cmd.arg("--registry")
+                .arg(registry)
+                .arg("--model-dir")
+                .arg(dir);
+        }
+        let output = cmd.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let body: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(body["data"]["n_embedded"].as_u64().unwrap() > 0);
+    }
+
+    fn paths() -> Vec<String> {
+        [
+            "config.json",
+            "1_Pooling/config.json",
+            "tokenizer.json",
+            GRAPH,
+            DATA,
+            "onnx/model_fp16.onnx",
+            "onnx/model_fp16.onnx_data",
+            "model.onnx_data",
+        ]
+        .map(String::from)
+        .into()
+    }
+
+    fn snapshot(paths: &[String]) -> scm_encoders::Snapshot<'_> {
+        scm_encoders::Snapshot {
+            repo: "org/toy",
+            revision: SHA,
+            license: "mit",
+            gated: false,
+            paths,
+            configs: scm_encoders::StConfigs {
+                model: Some(CONFIG),
+                pooling: Some(POOL),
+                ..Default::default()
+            },
+            onnx_bytes: ONNX,
+            tokenizer_bytes: TOKENIZER,
+        }
+    }
+
+    fn model_info() -> Vec<u8> {
+        json!({"sha":SHA,"siblings":paths().iter().map(|p|json!({"rfilename":p})).collect::<Vec<_>>()})
+            .to_string().into_bytes()
+    }
+
+    fn serve_snapshot() -> (String, Arc<Mutex<Vec<String>>>) {
+        let bodies = [
+            model_info(),
+            CONFIG.into(),
+            POOL.into(),
+            TOKENIZER.into(),
+            ONNX.into(),
+            WEIGHTS.into(),
+        ];
+        mock_hub(bodies.map(|body| (200, None, body)).into())
+    }
+
+    #[test]
+    fn add_downloads_external_data_and_checks_the_cache_on_reuse() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (endpoint, requests) = serve_snapshot();
+        let first = add(root, &endpoint, true);
+        let registry = root.join("scm/encoders.json");
+        let saved = fs::read(&registry).unwrap();
+        let spec = scm_encoders::load_registry(&registry).unwrap().remove(0);
+        let dir = root.join(".cache/scm/encoders").join(&spec.name);
+        assert_eq!(fs::read(dir.join(GRAPH)).unwrap(), ONNX);
+        assert_eq!(fs::read(dir.join(DATA)).unwrap(), WEIGHTS);
+        assert!(!dir.join("onnx/model_fp16.onnx_data").exists());
+        let files = scm_encoders::files_for(&spec).unwrap();
+        assert_eq!(files.len(), 3);
+        let pin = files.iter().find(|f| f.filename == DATA).unwrap();
+        assert_eq!(pin.sha256, Some(scm_core::content_hash_bytes(WEIGHTS)));
+        assert_eq!(pin.size, Some(8));
+        assert!(
+            requests
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .starts_with(&format!("GET /org/toy/resolve/{SHA}/{DATA} "))
+        );
+
+        let (endpoint, _) = mock_hub(vec![(200, None, model_info())]);
+        let second = add(root, &endpoint, true);
+        assert_eq!(second["data"]["unchanged"], true);
+        assert_eq!(second["data"]["fingerprint"], first["data"]["fingerprint"]);
+        assert_eq!(fs::read(&registry).unwrap(), saved);
+
+        fs::write(dir.join(DATA), b"damaged!").unwrap();
+        let (endpoint, _) = mock_hub(vec![
+            (200, None, model_info()),
+            (200, None, b"bad data".into()),
+        ]);
+        let error = add(root, &endpoint, false);
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("sha256 mismatch for {DATA}"))
+        );
+        fs::remove_file(dir.join(DATA)).unwrap();
+        let (endpoint, _) = mock_hub(vec![(200, None, model_info()), (404, None, vec![])]);
+        assert!(
+            add(root, &endpoint, false)["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(DATA)
+        );
+        assert!(!dir.join(DATA).exists());
+
+        let (endpoint, _) = mock_hub(vec![(200, None, model_info()), (200, None, WEIGHTS.into())]);
+        #[cfg(all(feature = "ort", not(windows)))]
+        embed(root, &endpoint, "hf:org/toy", None);
+        #[cfg(not(all(feature = "ort", not(windows))))]
+        add(root, &endpoint, true);
+        assert_eq!(fs::read(dir.join(DATA)).unwrap(), WEIGHTS);
+    }
+
+    #[test]
+    fn add_upgrades_a_legacy_entry_at_the_same_commit() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let registry = root.join("scm/encoders.json");
+        let legacy_paths = [GRAPH, "tokenizer.json", "1_Pooling/config.json"].map(String::from);
+        let legacy = scm_encoders::entry_from_snapshot(&snapshot(&legacy_paths)).unwrap();
+        scm_encoders::upsert_encoder(&registry, &legacy).unwrap();
+        let before = scm_encoders::load_registry(&registry).unwrap().remove(0);
+        assert_eq!(before.fingerprint().unwrap(), legacy.fingerprint().unwrap());
+        let dir = root.join(".cache/scm/encoders").join(&legacy.name);
+        fs::create_dir_all(dir.join("onnx")).unwrap();
+        fs::write(dir.join("onnx/other"), "keep").unwrap();
+
+        let (endpoint, _) = serve_snapshot();
+        let updated = add(root, &endpoint, true);
+        assert_eq!(updated["data"]["unchanged"], false);
+        assert_ne!(
+            updated["data"]["fingerprint"],
+            legacy.fingerprint().unwrap()
+        );
+        assert_eq!(fs::read(dir.join(DATA)).unwrap(), WEIGHTS);
+        assert_eq!(fs::read(dir.join("onnx/other")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn pull_round_trips_external_weights_and_rejects_bad_source_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let source = root.join("source");
+        fs::create_dir_all(source.join("onnx")).unwrap();
+        fs::write(source.join(DATA), WEIGHTS).unwrap();
+        fs::write(source.join(GRAPH), ONNX).unwrap();
+        fs::write(source.join("tokenizer.json"), TOKENIZER).unwrap();
+        let mut paths = paths();
+        let shard = "onnx/model.onnx_data_1";
+        fs::write(source.join(shard), b"second shard").unwrap();
+        paths.push(shard.into());
+        let snap = snapshot(&paths);
+        let spec = scm_encoders::entry_with_external_data(&snap, |name| {
+            Ok(fs::File::open(source.join(name))?)
+        })
+        .unwrap();
+        let fingerprint = spec.fingerprint_fields();
+        let hash = scm_core::content_hash_bytes(WEIGHTS);
+        assert!(
+            fingerprint["extra"]["files"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({"path":DATA,"sha256":hash}))
+        );
+        let registry = root.join("registry.json");
+        scm_encoders::upsert_encoder(&registry, &spec).unwrap();
+        let out = root.join("out");
+        let pull = || {
+            isolated(root, "http://127.0.0.1:1")
+                .env("SCM_ENCODER_SRC", &source)
+                .args(["encoders", "pull", &spec.name, "--registry"])
+                .arg(&registry)
+                .arg("--out")
+                .arg(&out)
+                .output()
+                .unwrap()
+        };
+        let output = pull();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(fs::read(out.join(DATA)).unwrap(), WEIGHTS);
+        assert_eq!(fs::read(out.join(shard)).unwrap(), b"second shard");
+        #[cfg(all(feature = "ort", not(windows)))]
+        embed(
+            root,
+            "http://127.0.0.1:1",
+            &spec.name,
+            Some((&registry, &out)),
+        );
+        fs::write(source.join(DATA), b"bad data").unwrap();
+        for expected in ["sha256 mismatch", "not found"] {
+            let output = pull();
+            assert!(!output.status.success(), "{output:?}");
+            let message = String::from_utf8(output.stderr).unwrap();
+            assert!(
+                message.contains(expected) && message.contains(DATA),
+                "{message}"
+            );
+            assert_eq!(fs::read(out.join(DATA)).unwrap(), WEIGHTS);
+            if source.join(DATA).exists() {
+                fs::remove_file(source.join(DATA)).unwrap();
+            }
+        }
+    }
+}
+
 #[cfg(all(feature = "ort", not(windows)))]
 mod text_model {
     use super::*;

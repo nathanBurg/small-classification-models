@@ -335,15 +335,20 @@ crop and RGB normalization. A fixed square size resizes the entire image.
 `last_hidden_state`, it takes CLS for ViT and DINO or averages the patches
 for SigLIP. Explicit mean pooling skips CLS and register tokens.
 
-Use a self-contained ONNX vision tower with one float32 NCHW pixel input.
+SCM caches matching external weights such as `model.onnx_data` and
+`model.onnx_data_0` beside the selected text or image graph. Each file has
+its own SHA-256 and size pin. Re-run `encoders add` to record external weights
+for a previously registered graph.
+
+Use an ONNX vision tower with one float32 NCHW pixel input.
 SCM prefers `vision_model.onnx` or `vision_encoder.onnx` over `model.onnx`
 in `onnx/` or the repo root. A single image graph can also use a custom path.
 Unknown image architectures and multi-input graphs are rejected. A repo
 without ONNX exits with code 5 (`INVALID_INPUT`) and includes
 `optimum-cli export onnx --model <repo_id>`. `--json` `data` is `command`
 (`encoders.add`), `name`, `model_id`, `revision`, `fingerprint`, `dim`,
-`unchanged`, and absolute `registry`. A second run of the same commit leaves
-the file unchanged. `scm encoders list` includes the entry unless `--registry`
+`unchanged`, and absolute `registry`. A second run with the same commit and
+file pins reuses the registry entry. `scm encoders list` includes the entry unless `--registry`
 or `SCM_ENCODERS_JSON` selects a file explicitly.
 
 ## Rust init

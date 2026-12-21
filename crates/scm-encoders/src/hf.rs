@@ -122,6 +122,27 @@ pub fn preflight<'a>(repo: &str, paths: &'a [String]) -> Result<&'a str, Error> 
     Ok(onnx)
 }
 
+/// Find external weight files named after the selected graph in its directory.
+pub fn external_data_paths<'a>(onnx: &str, paths: &'a [String]) -> Result<Vec<&'a str>, Error> {
+    let prefix = format!("{onnx}_data");
+    let mut files = Vec::new();
+    for path in paths {
+        let Some(suffix) = path.strip_prefix(&prefix) else {
+            continue;
+        };
+        if suffix.contains('/') || !(suffix.is_empty() || suffix.starts_with('_')) {
+            continue;
+        }
+        if !path.split('/').all(safe_segment) {
+            return Err(invalid(format!("invalid ONNX external data path {path}")));
+        }
+        files.push(path.as_str());
+    }
+    files.sort_unstable();
+    files.dedup();
+    Ok(files)
+}
+
 struct Detected {
     pooling: Pooling,
     dim: u32,
@@ -134,6 +155,16 @@ struct Detected {
 
 /// Build a registry entry with the resolved commit and file hashes in its fingerprint.
 pub fn entry_from_snapshot(snap: &Snapshot<'_>) -> Result<EncoderSpec, Error> {
+    entry_with_external_data(snap, |path| {
+        Err(invalid(format!("missing ONNX external data: {path}")))
+    })
+}
+
+/// Build an entry, opening each selected external weight file to hash it as a stream.
+pub fn entry_with_external_data(
+    snap: &Snapshot<'_>,
+    mut open: impl FnMut(&str) -> Result<fs::File, Error>,
+) -> Result<EncoderSpec, Error> {
     let onnx_path = preflight(snap.repo, snap.paths)?;
     if !hex_len(snap.revision, 40) {
         return Err(invalid(
@@ -152,6 +183,14 @@ pub fn entry_from_snapshot(snap: &Snapshot<'_>) -> Result<EncoderSpec, Error> {
     };
     let mut files = detect.files;
     files.push(pinned(onnx_path, snap.onnx_bytes));
+    for path in external_data_paths(onnx_path, snap.paths)? {
+        let (sha256, size) = scm_core::fingerprint::content_hash_reader(&mut open(path)?)?;
+        files.push(OnnxFile {
+            path: path.into(),
+            sha256,
+            size,
+        });
+    }
     files.sort_by(|left, right| left.path.cmp(&right.path));
     detect.extra["onnx_output"] = serde_json::json!(detect.output);
     detect.extra["files"] = serde_json::json!(
@@ -812,6 +851,32 @@ mod tests {
         out.extend(varint(inner.len() as u64));
         out.extend(inner);
         out
+    }
+
+    #[test]
+    fn external_data_belongs_to_the_selected_graph_and_directory() {
+        let paths = [
+            "model.onnx_data",
+            "onnx/vision_model.onnx_data_1",
+            "onnx/vision_model.onnx_data_0",
+            "onnx/vision_model.onnx_data_0/child",
+            "onnx/vision_model_fp16.onnx_data",
+            "onnx/vision_model.onnx_data.old",
+            "onnx/model.onnx_data",
+        ]
+        .map(String::from);
+        assert_eq!(
+            external_data_paths("model.onnx", &paths).unwrap(),
+            ["model.onnx_data"]
+        );
+        assert_eq!(
+            external_data_paths("onnx/vision_model.onnx", &paths).unwrap(),
+            [
+                "onnx/vision_model.onnx_data_0",
+                "onnx/vision_model.onnx_data_1"
+            ]
+        );
+        assert!(external_data_paths("model.onnx", &["model.onnx_data_1\\foo".into()]).is_err());
     }
 
     fn tiny_onnx() -> Vec<u8> {

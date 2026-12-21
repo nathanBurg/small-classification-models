@@ -1036,16 +1036,26 @@ fn copy_tree(from: &Path, to: &Path, skip: &[&str]) -> Result<(), CliError> {
         if name.to_str().is_some_and(|name| skip.contains(&name)) {
             continue;
         }
-        let (kind, target) = (entry.file_type().map_err(|error| lift(error.into()))?, to.join(name));
+        let (kind, target) = (entry.file_type().map_err(|error| lift(error.into()))?, to.join(&name));
+        let children: Vec<_> = skip
+            .iter()
+            .filter_map(|path| {
+                let (parent, rest) = path.split_once('/')?;
+                (Some(parent) == name.to_str()).then_some(rest)
+            })
+            .collect();
         // Keep links as links: following one could copy, or loop over, whatever it points at.
         #[cfg(unix)]
         if kind.is_symlink() {
+            if !children.is_empty() {
+                return Err(err("INVALID_INPUT", format!("refusing to stage files through {}", entry.path().display())));
+            }
             let link = std::fs::read_link(entry.path()).map_err(|error| lift(error.into()))?;
             std::os::unix::fs::symlink(link, &target).map_err(|error| lift(error.into()))?;
             continue;
         }
         if kind.is_dir() {
-            copy_tree(&entry.path(), &target, &[])?;
+            copy_tree(&entry.path(), &target, &children)?;
         } else if kind.is_file() {
             std::fs::copy(entry.path(), &target).map_err(|error| lift(error.into()))?;
         } else {
