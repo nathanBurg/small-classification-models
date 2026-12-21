@@ -27,7 +27,7 @@ fn classify(families: Vec<Family>, max_trials: Option<u32>, time_budget: Option<
 }
 
 #[test]
-fn svc_is_pruned_only_above_the_fold_kernel_limit() {
+fn svc_checks_the_kernel_limit_on_folds_and_refit() {
     use scm_core::{ModelFamily, TrialStatus};
     let config = classify(vec![Family::AppBaselineSvc, Family::Prototype { metric: vec!["euclidean".into()] }], None, None);
     let sweep = Sweeper::new(config);
@@ -44,6 +44,13 @@ fn svc_is_pruned_only_above_the_fold_kernel_limit() {
     assert_eq!(small.leaderboard[0].trial_id, small.trials[0].trial_id);
     assert_eq!(small.leaderboard[0].fold_scores, [1.0, 1.0]);
     assert_eq!(small.predict(&[-1.0, 1.0], 1).unwrap(), [0, 1]);
+
+    // SVC wins ties in this grid. Both folds fit exactly, but the refit would fail.
+    let refit = sweep.fit(&binary(14_480)).unwrap();
+    assert!(refit.folds.iter().all(|(train, _)| train.len() == 7240));
+    assert_eq!(refit.trials[0].status, TrialStatus::Pruned);
+    assert_eq!(refit.leaderboard[0].trial_id, refit.trials[1].trial_id);
+    assert_eq!(refit.predict(&[-1.0, 1.0], 1).unwrap(), [0, 1]);
 
     let large = sweep.fit(&binary(14_484)).unwrap();
     let svc = &large.trials[0];

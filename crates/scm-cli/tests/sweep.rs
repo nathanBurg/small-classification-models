@@ -173,6 +173,41 @@ fn sweep_json_matches_the_output_contract_and_uses_accuracy() {
 }
 
 #[test]
+fn svc_is_pruned_when_only_the_refit_exceeds_the_kernel_cache() {
+    let root = tempfile::tempdir().unwrap();
+    csv(
+        root.path(),
+        &format!("x,label\n{}", "-1,a\n1,b\n".repeat(7240)),
+    );
+    let out = root.path().join("out");
+    let (code, stdout, stderr) = run(&[
+        "--json",
+        "sweep",
+        root.path().to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--folds",
+        "2",
+    ]);
+    assert_eq!(code, 0, "{stderr}{stdout}");
+    let sweep = out.join("sweep");
+    sweep_schema::validate_artifacts(&sweep);
+    let summary = parse(&fs::read_to_string(sweep.join("sweep.json")).unwrap());
+    assert_eq!(summary["dataset"]["n_train"], 14_480);
+    assert_eq!(summary["n_trials"]["pruned"], 1);
+    let svc = fs::read_to_string(sweep.join("trials.jsonl"))
+        .unwrap()
+        .lines()
+        .map(parse)
+        .find(|trial| trial["config"]["family"] == "svc")
+        .unwrap();
+    assert_eq!(svc["status"], "pruned");
+    assert!(svc["error"].as_str().unwrap().contains("refit uses 14480"));
+    assert_ne!(summary["best_trial_id"], svc["trial_id"]);
+    assert!(out.join("model/manifest.json").is_file());
+}
+
+#[test]
 fn integer_labels_stay_classification_and_fractions_are_rmse() {
     let root = temp();
     csv(&root.join("ints"), "x,y\n0,1\n1,1\n0,2\n1,2\n");

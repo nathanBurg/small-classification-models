@@ -148,10 +148,8 @@ fn rejects_unsupported_encoders_and_reports_missing_grid_cache() {
     }
 }
 
-#[cfg(all(feature = "ort", not(windows)))]
 #[path = "support/schema.rs"]
 mod schema;
-#[cfg(all(feature = "ort", not(windows)))]
 #[path = "support/sweep_schema.rs"]
 mod sweep_schema;
 
@@ -565,7 +563,7 @@ mod ort {
 }
 
 // Seed the same grid and label sidecars as embed, even on the stub backend.
-fn seed_grid(root: &Path, membrane: bool) -> (String, String, Vec<Value>) {
+fn seed_grid(root: &Path, membrane_side: Option<u32>) -> (String, String, Vec<Value>) {
     use scm_core::content_hash_bytes;
     use scm_models::segment::{configure_encoder, encode_png};
     use serde_json::json;
@@ -579,8 +577,9 @@ fn seed_grid(root: &Path, membrane: bool) -> (String, String, Vec<Value>) {
     fs::write(src.join("classes.json"), classes.to_string()).unwrap();
     let mut items = Vec::new();
     let mut dimensions = json!({});
-    let images = if membrane {
-        [("a", 16, 16), ("nested/b", 16, 16)]
+    let membrane = membrane_side.is_some();
+    let images = if let Some(side) = membrane_side {
+        [("a", side, side), ("nested/b", side, side)]
     } else {
         PATCH_IMAGES
     };
@@ -680,7 +679,7 @@ fn sweep_then_predict_original_index_masks() {
     use serde_json::json;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let (fp, version, items) = seed_grid(root, false);
+    let (fp, version, items) = seed_grid(root, None);
     let cache = root.join("cache");
     let src = root.join("src");
     let dataset = root.join("dataset");
@@ -973,7 +972,7 @@ fn sweep_features(root: &Path, dest: &str, extra: &[&str]) -> Value {
 fn omitted_features_match_patch_bytes_and_combined_predicts_from_cache() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    seed_grid(root, false);
+    seed_grid(root, None);
     let image = root.join("src/images/a.png");
     for (dest, extra) in [
         ("default", &[][..]),
@@ -1037,10 +1036,43 @@ fn omitted_features_match_patch_bytes_and_combined_predicts_from_cache() {
 }
 
 #[test]
+fn segmentation_logs_and_counts_excluded_svc_per_feature_set() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    // Two 64x64 images exceed the cache for pixel features, but the patch grid fits.
+    seed_grid(root, Some(64));
+    for (mode, expected) in [("filters+dinov2", 1), ("auto", 2)] {
+        sweep_features(root, mode, &["--pixel-features", mode]);
+        let sweep = root.join(mode).join("sweep");
+        sweep_schema::validate_artifacts(&sweep);
+        let summary: Value =
+            serde_json::from_slice(&fs::read(sweep.join("sweep.json")).unwrap()).unwrap();
+        assert_eq!(summary["n_trials"]["pruned"], expected);
+        let trials: Vec<Value> = fs::read_to_string(sweep.join("trials.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let excluded: Vec<_> = trials.iter().filter(|t| t["status"] == "pruned").collect();
+        assert_eq!(excluded.len(), expected);
+        for svc in excluded {
+            assert_eq!(svc["config"]["family"], "svc");
+            assert_eq!(
+                svc["config_hash"],
+                scm_core::config_hash(&svc["config"]).unwrap()
+            );
+            assert!(trials.iter().any(
+                |t| t["status"] == "ok" && t["config"]["features"] == svc["config"]["features"]
+            ));
+        }
+    }
+}
+
+#[test]
 fn auto_prefers_pixel_filters_over_constant_patches_on_thin_membranes() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    seed_grid(root, true);
+    seed_grid(root, Some(16));
     let data = sweep_features(
         root,
         "out",
@@ -1066,7 +1098,6 @@ fn auto_prefers_pixel_filters_over_constant_patches_on_thin_membranes() {
     assert!(rows[2]["miou"].as_f64().unwrap() < 0.5);
     let again = run(&["leaderboard", out.join("sweep").to_str().unwrap()], 0);
     assert_eq!(again["data"]["rows"], data["rows"]);
-    #[cfg(all(feature = "ort", not(windows)))]
     sweep_schema::validate_artifacts(&out.join("sweep"));
 
     let alternate = sweep_features(

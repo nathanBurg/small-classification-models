@@ -122,6 +122,27 @@ pub fn preflight<'a>(repo: &str, paths: &'a [String]) -> Result<&'a str, Error> 
     Ok(onnx)
 }
 
+/// Find external weight files named after the selected graph in its directory.
+pub fn external_data_paths<'a>(onnx: &str, paths: &'a [String]) -> Result<Vec<&'a str>, Error> {
+    let prefix = format!("{onnx}_data");
+    let mut files = Vec::new();
+    for path in paths {
+        let Some(suffix) = path.strip_prefix(&prefix) else {
+            continue;
+        };
+        if suffix.contains('/') || !(suffix.is_empty() || suffix.starts_with('_')) {
+            continue;
+        }
+        if !path.split('/').all(safe_segment) {
+            return Err(invalid(format!("invalid ONNX external data path {path}")));
+        }
+        files.push(path.as_str());
+    }
+    files.sort_unstable();
+    files.dedup();
+    Ok(files)
+}
+
 struct Detected {
     pooling: Pooling,
     dim: u32,
@@ -134,6 +155,16 @@ struct Detected {
 
 /// Build a registry entry with the resolved commit and file hashes in its fingerprint.
 pub fn entry_from_snapshot(snap: &Snapshot<'_>) -> Result<EncoderSpec, Error> {
+    entry_with_external_data(snap, |path| {
+        Err(invalid(format!("missing ONNX external data: {path}")))
+    })
+}
+
+/// Build an entry, opening each selected external weight file to hash it as a stream.
+pub fn entry_with_external_data(
+    snap: &Snapshot<'_>,
+    mut open: impl FnMut(&str) -> Result<fs::File, Error>,
+) -> Result<EncoderSpec, Error> {
     let onnx_path = preflight(snap.repo, snap.paths)?;
     if !hex_len(snap.revision, 40) {
         return Err(invalid(
@@ -152,6 +183,14 @@ pub fn entry_from_snapshot(snap: &Snapshot<'_>) -> Result<EncoderSpec, Error> {
     };
     let mut files = detect.files;
     files.push(pinned(onnx_path, snap.onnx_bytes));
+    for path in external_data_paths(onnx_path, snap.paths)? {
+        let (sha256, size) = scm_core::fingerprint::content_hash_reader(&mut open(path)?)?;
+        files.push(OnnxFile {
+            path: path.into(),
+            sha256,
+            size,
+        });
+    }
     files.sort_by(|left, right| left.path.cmp(&right.path));
     detect.extra["onnx_output"] = serde_json::json!(detect.output);
     detect.extra["files"] = serde_json::json!(
@@ -458,7 +497,7 @@ fn detect_text(repo: &str, configs: StConfigs<'_>) -> Result<TextDetect, Error> 
                 "{repo} is missing word_embedding_dimension and config.json hidden_size"
             ))
         })?;
-    let max_length = max_length(repo, configs)?;
+    let max_length = max_length(configs)?;
     let normalize = match configs.modules {
         Some(text) => modules_normalize(text)?,
         None => false,
@@ -515,25 +554,28 @@ fn modules_normalize(text: &str) -> Result<bool, Error> {
     }))
 }
 
-fn max_length(repo: &str, configs: StConfigs<'_>) -> Result<u32, Error> {
-    if let Some(value) =
-        json_object(configs.sentence_bert).and_then(|value| bounded_u32(&value, "max_seq_length"))
-    {
-        return Ok(value);
+fn max_length(configs: StConfigs<'_>) -> Result<u32, Error> {
+    for (contents, name, key) in [
+        (
+            configs.sentence_bert,
+            "sentence_bert_config.json",
+            "max_seq_length",
+        ),
+        (
+            configs.tokenizer,
+            "tokenizer_config.json",
+            "model_max_length",
+        ),
+        (configs.model, "config.json", "max_position_embeddings"),
+    ] {
+        if let Some(text) = contents {
+            let config = json_value(name, text)?;
+            if let Some(length) = json_u32(&config, key).filter(|n| *n <= 1_000_000) {
+                return Ok(length);
+            }
+        }
     }
-    if let Some(value) =
-        json_object(configs.tokenizer).and_then(|value| bounded_u32(&value, "model_max_length"))
-    {
-        return Ok(value);
-    }
-    if let Some(value) =
-        json_object(configs.model).and_then(|value| bounded_u32(&value, "max_position_embeddings"))
-    {
-        return Ok(value);
-    }
-    Err(invalid(format!(
-        "{repo} has no max sequence length in sentence_bert_config.json, tokenizer_config.json, or config.json"
-    )))
+    Ok(512)
 }
 
 fn onnx_missing_message(repo: &str) -> String {
@@ -561,10 +603,6 @@ fn json_object(text: Option<&str>) -> Option<serde_json::Value> {
 
 fn json_u32(value: &serde_json::Value, key: &str) -> Option<u32> {
     value.get(key).and_then(positive_u32)
-}
-
-fn bounded_u32(value: &serde_json::Value, key: &str) -> Option<u32> {
-    json_u32(value, key).filter(|length| (1..=8192).contains(length))
 }
 
 fn positive_u32(value: &serde_json::Value) -> Option<u32> {
@@ -814,6 +852,32 @@ mod tests {
         out
     }
 
+    #[test]
+    fn external_data_belongs_to_the_selected_graph_and_directory() {
+        let paths = [
+            "model.onnx_data",
+            "onnx/vision_model.onnx_data_1",
+            "onnx/vision_model.onnx_data_0",
+            "onnx/vision_model.onnx_data_0/child",
+            "onnx/vision_model_fp16.onnx_data",
+            "onnx/vision_model.onnx_data.old",
+            "onnx/model.onnx_data",
+        ]
+        .map(String::from);
+        assert_eq!(
+            external_data_paths("model.onnx", &paths).unwrap(),
+            ["model.onnx_data"]
+        );
+        assert_eq!(
+            external_data_paths("onnx/vision_model.onnx", &paths).unwrap(),
+            [
+                "onnx/vision_model.onnx_data_0",
+                "onnx/vision_model.onnx_data_1"
+            ]
+        );
+        assert!(external_data_paths("model.onnx", &["model.onnx_data_1\\foo".into()]).is_err());
+    }
+
     fn tiny_onnx() -> Vec<u8> {
         let mut graph = proto(5, b"weights");
         for (field, name) in [
@@ -886,6 +950,30 @@ mod tests {
                     .to_string()
                     .contains(&file.sha256.unwrap())
             );
+        }
+    }
+
+    #[test]
+    fn siglip_uses_vision_fields_with_per_field_top_level_fallback() {
+        for (model, dim, size) in [
+            (
+                r#"{"model_type":"siglip","hidden_size":4,"image_size":128,"vision_config":{"hidden_size":8,"image_size":224}}"#,
+                8,
+                224,
+            ),
+            (
+                r#"{"model_type":"siglip","image_size":128,"vision_config":{"hidden_size":8}}"#,
+                8,
+                128,
+            ),
+            (
+                r#"{"model_type":"siglip2","hidden_size":4,"vision_config":{"image_size":224}}"#,
+                4,
+                224,
+            ),
+        ] {
+            let spec = image_entry(model, "{}", "last_hidden_state").unwrap();
+            assert_eq!((spec.dim, spec.resolution), (dim, Some(size)));
         }
     }
 
@@ -1025,6 +1113,37 @@ mod tests {
         let mut both = paths("model.onnx");
         both.push("onnx/model.onnx".into());
         assert_eq!(preflight("org/toy", &both).unwrap(), "onnx/model.onnx");
+    }
+
+    #[test]
+    fn text_sequence_length_uses_the_first_usable_config() {
+        let resolve = |sentence_bert, tokenizer, model| {
+            max_length(StConfigs {
+                sentence_bert,
+                tokenizer,
+                model,
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        let model = Some(r#"{"max_position_embeddings":1024}"#);
+        let tokenizer = Some(r#"{"model_max_length":32768}"#);
+        assert_eq!(
+            resolve(Some(r#"{"max_seq_length":128}"#), tokenizer, model),
+            128
+        );
+        assert_eq!(resolve(None, tokenizer, None), 32768);
+        for invalid in [
+            r#"{"model_max_length":1000000000000000019884624838656}"#,
+            r#"{"model_max_length":1e30}"#,
+            r#"{"model_max_length":1000001}"#,
+            r#"{"model_max_length":1.5}"#,
+            r#"{"model_max_length":0}"#,
+        ] {
+            assert_eq!(resolve(None, Some(invalid), model), 1024);
+            assert_eq!(resolve(None, Some(invalid), None), 512);
+        }
+        assert_eq!(resolve(None, None, Some("{}")), 512);
     }
 
     #[test]

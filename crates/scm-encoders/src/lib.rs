@@ -13,8 +13,8 @@ mod pull;
 mod registry;
 
 pub use hf::{
-    HfRef, Snapshot, StConfigs, entry_from_snapshot, entry_name, parse_hf_spec, preflight,
-    upsert_encoder,
+    HfRef, Snapshot, StConfigs, entry_from_snapshot, entry_name, entry_with_external_data,
+    external_data_paths, parse_hf_spec, preflight, upsert_encoder,
 };
 
 pub use grid::{PatchGrid, PatchLayout, patch_layout};

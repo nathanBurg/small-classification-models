@@ -16,23 +16,39 @@ pub fn add(spec: &str, registry: Option<&Path>, json_mode: bool) -> Result<(), C
     })?;
     let resolved = resolve_hf(&crate::hub::read_endpoint()?, &hf, registry)?;
     let fingerprint = resolved.spec.fingerprint().map_err(|err| CliError::new("INVALID_INPUT", err.to_string()))?;
+    let unchanged = if let Some(stage) = resolved.staged {
+        !register(stage, &user_registry_path(registry), &resolved.spec)?
+    } else {
+        ensure_files(&resolved.spec, &encoder_dest(&resolved.spec.name, None))?;
+        true
+    };
     let data = json!({
         "command": "encoders.add", "name": resolved.spec.name, "model_id": resolved.spec.model_id,
         "revision": resolved.spec.revision, "fingerprint": fingerprint, "dim": resolved.spec.dim,
-        "unchanged": resolved.unchanged, "registry": absolute(&user_registry_path(registry)),
+        "unchanged": unchanged, "registry": absolute(&user_registry_path(registry)),
     });
     if json_mode { return print_json(&data); }
-    println!("encoder\t{}\nrevision\t{}\nfingerprint\t{fingerprint}\nunchanged\t{}", resolved.spec.name, resolved.spec.revision, resolved.unchanged);
+    println!("encoder\t{}\nrevision\t{}\nfingerprint\t{fingerprint}\nunchanged\t{}", resolved.spec.name, resolved.spec.revision, unchanged);
     Ok(())
 }
 
-#[rustfmt::skip]
-struct Resolved { spec: scm_core::EncoderSpec, unchanged: bool }
+struct Resolved {
+    spec: EncoderSpec,
+    staged: Option<scm_sweep::Staged>,
+}
+
+fn register(
+    stage: scm_sweep::Staged,
+    registry: &Path,
+    spec: &EncoderSpec,
+) -> Result<bool, CliError> {
+    stage.publish_with(|| {
+        scm_encoders::upsert_encoder(registry, spec).map_err(crate::embed::core_err)
+    })
+}
 
 #[rustfmt::skip]
-fn resolve_hf(endpoint: &str, hf: &scm_encoders::HfRef, registry: Option<&Path>) -> Result<Resolved, CliError> {
-    resolve_into(endpoint, hf, registry, None) }
-#[rustfmt::skip] fn resolve_into(endpoint: &str, hf: &HfRef, registry: Option<&Path>, mut staging: Option<&mut Option<scm_sweep::Staged>>) -> Result<Resolved, CliError> {
+fn resolve_hf(endpoint: &str, hf: &HfRef, registry: Option<&Path>) -> Result<Resolved, CliError> {
     let mut url = format!("{endpoint}/api/models/{}", hf.repo);
     if let Some(revision) = &hf.revision {
         url.push_str(&format!("/revision/{revision}"));
@@ -43,19 +59,31 @@ fn resolve_hf(endpoint: &str, hf: &scm_encoders::HfRef, registry: Option<&Path>)
         return Err(CliError::new("INVALID_INPUT", format!("the Hub did not return the requested commit SHA for {}", hf.repo)));
     }
     let registry_path = user_registry_path(registry);
-    if let Some(spec) = cached_entry(&registry_path, &hf.repo, &sha)? {
-        return Ok(Resolved { spec, unchanged: true });
-    }
     let paths = file_paths(endpoint, &hf.repo, &sha, &info)?;
-    let onnx_rel = scm_encoders::preflight(&hf.repo, &paths).map_err(crate::embed::core_err)?.to_string();
-    let cache = encoder_dest(&scm_encoders::entry_name(&hf.repo), None);
-    let cache = if let Some(ref mut slot) = staging { slot.insert(scm_sweep::Staged::new(&cache, false, &["onnx", "1_Pooling", "model.onnx", "tokenizer.json"])?).path().to_owned() } else { cache };
+    let onnx_rel = scm_encoders::preflight(&hf.repo, &paths).map_err(crate::embed::core_err)?;
+    let data_paths = scm_encoders::external_data_paths(onnx_rel, &paths).map_err(crate::embed::core_err)?;
+    let cached = cached_entry(&registry_path, &hf.repo, &sha)?;
+    if let Some(spec) = &cached {
+        if !super::safe_encoder_name(&spec.name) {
+            return Err(CliError::new("INVALID_INPUT", format!("invalid cached encoder name {}", spec.name)));
+        }
+        // Older entries for this same commit may be missing external weight pins.
+        let pins = spec.onnx.as_ref().map(|onnx| onnx.files.as_slice()).unwrap_or_default();
+        if data_paths.iter().all(|path| pins.iter().any(|pin| pin.path == *path)) {
+            return Ok(Resolved { spec: spec.clone(), staged: None });
+        }
+    }
+    let dest = encoder_dest(&scm_encoders::entry_name(&hf.repo), None);
+    let mut skip = vec![onnx_rel, "1_Pooling/config.json", "tokenizer.json"];
+    skip.extend(data_paths);
+    let staged = stage_downloads(&dest, &skip)?;
+    let download = |name: &str| stage(&hf.repo, &sha, name, staged.path());
     let text = |name: &str| -> Result<Option<String>, CliError> {
         if !paths.iter().any(|path| path == name) { return Ok(None); }
-        std::fs::read_to_string(stage(&hf.repo, &sha, name, &cache)?).map(Some).map_err(|err| CliError::new("INVALID_INPUT", err.to_string()))
+        std::fs::read_to_string(download(name).map_err(crate::embed::core_err)?).map(Some).map_err(|err| CliError::new("INVALID_INPUT", err.to_string()))
     };
     let bytes = |name: &str| {
-        std::fs::read(stage(&hf.repo, &sha, name, &cache)?)
+        std::fs::read(download(name).map_err(crate::embed::core_err)?)
             .map_err(|err| CliError::new("INVALID_INPUT", err.to_string()))
     };
     let model = text("config.json")?;
@@ -66,20 +94,26 @@ fn resolve_hf(endpoint: &str, hf: &scm_encoders::HfRef, registry: Option<&Path>)
     } else {
         (None, None, None, Vec::new(), text("preprocessor_config.json")?)
     };
-    let onnx_bytes = bytes(&onnx_rel)?;
+    let onnx_bytes = bytes(onnx_rel)?;
     let license = info["cardData"]["license"].as_str().filter(|value| !value.is_empty()).unwrap_or("unknown").to_string();
     let gated = match &info["gated"] { Value::Bool(value) => *value, Value::String(value) => !value.is_empty() && value != "false", _ => false };
-    let spec = scm_encoders::entry_from_snapshot(&scm_encoders::Snapshot {
+    let spec = scm_encoders::entry_with_external_data(&scm_encoders::Snapshot {
         repo: &hf.repo, revision: &sha, license: &license, gated, paths: &paths,
         configs: scm_encoders::StConfigs {
             model: model.as_deref(), preprocessor: preprocessor.as_deref(), pooling: pooling.as_deref(),
             modules: modules.as_deref(), tokenizer: tokenizer_config.as_deref(), sentence_bert: sentence_bert.as_deref(),
         },
         onnx_bytes: &onnx_bytes, tokenizer_bytes: &tokenizer_bytes,
-    }).map_err(crate::embed::core_err)?;
-    if staging.is_some() { return Ok(Resolved { spec, unchanged: false }); }
-    let wrote = scm_encoders::upsert_encoder(&registry_path, &spec).map_err(crate::embed::core_err)?;
-    Ok(Resolved { spec, unchanged: !wrote })
+    }, |path| Ok(std::fs::File::open(download(path)?)?)).map_err(crate::embed::core_err)?;
+    if let Some(old) = cached.and_then(|spec| spec.onnx) {
+        let pins = spec.onnx.as_ref().map(|onnx| onnx.files.as_slice()).unwrap_or_default();
+        for file in old.files {
+            if !pins.iter().any(|pin| pin.path == file.path && pin.sha256 == file.sha256 && pin.size == file.size) {
+                return Err(CliError::new("INVALID_INPUT", format!("ONNX pin mismatch for {}", file.path)));
+            }
+        }
+    }
+    Ok(Resolved { spec, staged: Some(staged) })
 }
 
 fn is_sha(revision: &str) -> bool {
@@ -147,7 +181,9 @@ pub(crate) fn predict_encoder(
             } else {
                 eprintln!("{message}");
             }
-            resolve_into(&crate::hub::read_endpoint()?, hf, None, Some(&mut pending))?.spec
+            let resolved = resolve_hf(&crate::hub::read_endpoint()?, hf, None)?;
+            pending = resolved.staged;
+            resolved.spec
         }
     } else {
         scm_encoders::lookup_encoder(&load_merged(None)?, &reference.name)
@@ -164,8 +200,9 @@ pub(crate) fn predict_encoder(
             "text encoder fingerprint or dimension does not match the model",
         ));
     }
-    if hf.is_some() {
-        if let Some(stage) = pending { stage.publish()?; scm_encoders::upsert_encoder(&user_registry_path(None), &spec).map_err(crate::embed::core_err)?; }
+    if let Some(stage) = pending {
+        register(stage, &user_registry_path(None), &spec)?;
+    } else if hf.is_some() {
         ensure_files(&spec, &encoder_dest(&spec.name, None))?;
     }
     Ok(spec)
@@ -175,10 +212,18 @@ pub(crate) fn predict_encoder(
 pub(crate) fn resolve_embed_encoder(encoder: &str, registry: Option<&Path>, model_dir: Option<&Path>) -> Result<(scm_core::EncoderSpec, Option<std::path::PathBuf>), CliError> {
     if let Some(hf) = scm_encoders::parse_hf_spec(encoder).map_err(crate::embed::core_err)? {
         let resolved = resolve_hf(&crate::hub::read_endpoint()?, &hf, None)?;
+        let cached = resolved.staged.is_none();
+        if let Some(stage) = resolved.staged {
+            register(stage, &user_registry_path(None), &resolved.spec)?;
+        }
         let dir = match model_dir {
             Some(dir) if dir.is_dir() => dir.to_path_buf(),
             Some(dir) => return Err(CliError::new("NOT_FOUND", format!("model directory not found: {}", dir.display()))),
-            None => { let dest = encoder_dest(&resolved.spec.name, None); ensure_files(&resolved.spec, &dest)?; dest }
+            None => {
+                let dest = encoder_dest(&resolved.spec.name, None);
+                if cached { ensure_files(&resolved.spec, &dest)?; }
+                dest
+            }
         };
         return Ok((resolved.spec, Some(dir)));
     }
@@ -223,24 +268,59 @@ fn file_paths(endpoint: &str, repo: &str, sha: &str, info: &Value) -> Result<Vec
 }
 
 #[rustfmt::skip]
-fn stage(repo: &str, revision: &str, filename: &str, dest_root: &Path) -> Result<std::path::PathBuf, CliError> {
+fn stage(repo: &str, revision: &str, filename: &str, dest_root: &Path) -> scm_core::Result<std::path::PathBuf> {
     if filename.split('/').any(|part| part.is_empty() || part == "." || part == "..") {
-        return Err(CliError::new("INVALID_INPUT", format!("refusing to download {filename}")));
+        return Err(scm_core::Error::InvalidInput(format!("refusing to download {filename}")));
     }
     let dest = dest_root.join(filename);
-    if let Some(parent) = dest.parent() { std::fs::create_dir_all(parent).map_err(|err| CliError::new("INVALID_INPUT", err.to_string()))?; }
-    if dest.exists() { std::fs::remove_file(&dest).map_err(|err| CliError::new("INVALID_INPUT", err.to_string()))?; }
-    std::fs::File::create(&dest).map_err(|err| CliError::new("INVALID_INPUT", err.to_string()))?;
-    fetch_file(&scm_encoders::RemoteFile { repo: repo.into(), revision: revision.into(), filename: filename.into(), sha256: None, size: None }, hf_token().as_deref(), &dest).map_err(crate::embed::core_err)?;
+    if let Some(parent) = dest.parent() { std::fs::create_dir_all(parent)?; }
+    if dest.exists() { std::fs::remove_file(&dest)?; }
+    std::fs::File::create_new(&dest)?;
+    fetch_file(&scm_encoders::RemoteFile { repo: repo.into(), revision: revision.into(), filename: filename.into(), sha256: None, size: None }, hf_token().as_deref(), &dest)?;
     Ok(dest)
 }
 
-#[rustfmt::skip]
+fn stage_downloads(dest: &Path, files: &[&str]) -> Result<scm_sweep::Staged, CliError> {
+    if dest.exists() && !dest.is_dir() {
+        return Err(CliError::new(
+            "INVALID_INPUT",
+            format!("expected a cache directory at {}", dest.display()),
+        ));
+    }
+    // Skipping a directory in the staged copy would discard its contents on publish.
+    if let Some(path) = files
+        .iter()
+        .map(|file| dest.join(file))
+        .find(|path| path.is_dir())
+    {
+        return Err(CliError::new(
+            "INVALID_INPUT",
+            format!("expected a file at {}", path.display()),
+        ));
+    }
+    scm_sweep::Staged::new(dest, false, files)
+}
+
 fn ensure_files(spec: &scm_core::EncoderSpec, dest: &Path) -> Result<(), CliError> {
     let files = scm_encoders::files_for(spec).map_err(crate::embed::core_err)?;
-    let ready = !files.is_empty() && files.iter().all(|file| std::fs::File::open(dest.join(&file.filename)).ok().and_then(|mut input| scm_core::fingerprint::content_hash_reader(&mut input).ok()).is_some_and(|(got, size)| file.sha256.as_deref() == Some(got.as_str()) && file.size == Some(size)));
-    if !ready { scm_encoders::write_files(dest, &files, hf_token().as_deref(), fetch_file).map_err(crate::embed::core_err)?; }
-    Ok(())
+    let missing: Vec<_> = files
+        .into_iter()
+        .filter(|file| {
+            let local = std::fs::File::open(dest.join(&file.filename))
+                .and_then(|mut input| scm_core::fingerprint::content_hash_reader(&mut input));
+            !local.is_ok_and(|(got, size)| {
+                file.sha256.as_ref() == Some(&got) && file.size == Some(size)
+            })
+        })
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let skip: Vec<_> = missing.iter().map(|file| file.filename.as_str()).collect();
+    let staged = stage_downloads(dest, &skip)?;
+    scm_encoders::write_files(staged.path(), &missing, hf_token().as_deref(), fetch_file)
+        .map_err(crate::embed::core_err)?;
+    staged.publish()
 }
 
 #[rustfmt::skip]

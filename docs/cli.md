@@ -325,25 +325,35 @@ Resolves a Hugging Face encoder into the user registry
 (`--registry`, or `$SCM_HOME/encoders.json`). Each entry pins the commit,
 file hashes and ONNX input and output names. Sentence-transformers text
 entries use mean or CLS pooling and L2 normalization when a Normalize module
-is present.
+is present. For the sequence length, SCM checks `sentence_bert_config.json`
+(`max_seq_length`) first, then `tokenizer_config.json` (`model_max_length`),
+then `config.json` (`max_position_embeddings`). It uses the first whole
+number from 1 through 1,000,000 and defaults to 512 tokens if none qualifies.
 
 For ViT, DINOv2, DINOv3 ViT, SigLIP and SigLIP2, SCM reads `config.json`
-and `preprocessor_config.json`. It applies the configured resize, center
-crop and RGB normalization. A fixed square size resizes the entire image.
+and `preprocessor_config.json`. Multimodal models can supply dimensions and
+image size in `vision_config`, with top-level values filling missing fields.
+SCM applies the configured resize, center crop and RGB normalization.
+A fixed square size resizes the entire image.
 `shortest_edge` preserves the aspect ratio. By default SCM uses
 `pooler_output` or `image_embeds` when available. With only
 `last_hidden_state`, it takes CLS for ViT and DINO or averages the patches
 for SigLIP. Explicit mean pooling skips CLS and register tokens.
 
-Use a self-contained ONNX vision tower with one float32 NCHW pixel input.
+SCM caches matching external weights such as `model.onnx_data` and
+`model.onnx_data_0` beside the selected text or image graph. Each file has
+its own SHA-256 and size pin. Re-run `encoders add` to record external weights
+for a previously registered graph.
+
+Use an ONNX vision tower with one float32 NCHW pixel input.
 SCM prefers `vision_model.onnx` or `vision_encoder.onnx` over `model.onnx`
 in `onnx/` or the repo root. A single image graph can also use a custom path.
 Unknown image architectures and multi-input graphs are rejected. A repo
 without ONNX exits with code 5 (`INVALID_INPUT`) and includes
 `optimum-cli export onnx --model <repo_id>`. `--json` `data` is `command`
 (`encoders.add`), `name`, `model_id`, `revision`, `fingerprint`, `dim`,
-`unchanged`, and absolute `registry`. A second run of the same commit leaves
-the file unchanged. `scm encoders list` includes the entry unless `--registry`
+`unchanged`, and absolute `registry`. A second run with the same commit and
+file pins reuses the registry entry. `scm encoders list` includes the entry unless `--registry`
 or `SCM_ENCODERS_JSON` selects a file explicitly.
 
 ## Rust init
@@ -499,9 +509,9 @@ including integer labels. The default and only preset, `app_baseline`, uses
 grid search. Classification tries `logreg`, `ridge`, `knn`, `prototype`, `rf`,
 `mlp`, `svc`, `lightgbm`, and `xgboost` in that order. The grids match Python,
 including the preset's SVC point (`C=10`, `probability=true`). If any two classes
-together exceed 7,240 training rows in a fold, the sweep records SVC as `pruned`
-before fitting and logs the 200 MiB kernel-cache limit. SVC uses Platt
-scaling for probability metrics and exports calibrated probabilities for
+together exceed 7,240 training rows in a fold or the final refit, the sweep
+records SVC as `pruned` before fitting and logs the 200 MiB kernel-cache limit.
+SVC uses Platt scaling for probability metrics and exports calibrated probabilities for
 `scm predict`. Ridge and `linear_svc` classification heads export the same
 binary sigmoid or multiclass softmax of their decision scores. kNN probability
 metrics use neighbor vote fractions, and prototype metrics use a softmax of the

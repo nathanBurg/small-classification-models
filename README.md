@@ -4,7 +4,7 @@
 
 SCM uses the Rust `scm` CLI to train and run small classical models. The local tabular workflow trains on CSV or Parquet, ranks candidate heads, and saves a portable model for evaluation and prediction.
 
-**Status:** Under development (v0.3.1, alpha).
+**Status:** Under development (v0.3.2, alpha).
 
 Coding agents: [skills/scm/SKILL.md](skills/scm/SKILL.md).
 

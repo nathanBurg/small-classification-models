@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.2 - 2026-12-21
+### Added
+- Hugging Face `hf:` encoders with external ONNX weight files (`*.onnx_data` / `*.onnx_data_*`) are now supported: the weights are pinned and staged alongside the graph, and cached same-commit entries missing those pins are upgraded on the next add or embed.
+
+### Changed
+- `scm hub publish` always uploads a `config.json` query file (preserving an existing file or generating one with `library_name`, `format`, and `encoder`) so Hugging Face counts model downloads; `scm hub pull` ignores `config.json`.
+- `scm hub publish` sends each file's 512-byte base64 `sample` on Hugging Face preupload and notes when a newly created repo is left empty after a later upload failure.
+- Classification sweeps check the final SVC refit against the 200 MiB kernel-cache cap before fitting, and segmentation sweeps record schema-valid excluded-SVC trial rows with accurate `n_trials.pruned` counts.
+- `hf:` encoder setup falls back per field between `vision_config` and top-level `config.json` for SigLIP/SigLIP2 encoders, and resolves text `max_length` from `sentence_bert_config.json`, `tokenizer_config.json` (`model_max_length`), or `config.json`, defaulting to 512 tokens.
+
+### Fixed
+- Rejected or failed `hf:` encoder adds clean up staged downloads, lock files, and newly created empty cache directories, and roll back if the registry write fails.
+
 ## 0.3.1 - 2026-12-16
 ### Added
 - Two-command Hub run flow: `scm hub pull` (anonymous for public repos) followed by raw-text `scm predict --model <dir> "text"`. `hf:` encoders are fetched and pinned on first use, and the pin is saved only after the encoder fingerprint check. `scm hub publish --public` creates or updates a public repo, keeps an existing README.md, card license and metrics, and refuses a model card that contains an HF token.
