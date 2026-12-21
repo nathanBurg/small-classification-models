@@ -499,9 +499,9 @@ including integer labels. The default and only preset, `app_baseline`, uses
 grid search. Classification tries `logreg`, `ridge`, `knn`, `prototype`, `rf`,
 `mlp`, `svc`, `lightgbm`, and `xgboost` in that order. The grids match Python,
 including the preset's SVC point (`C=10`, `probability=true`). If any two classes
-together exceed 7,240 training rows in a fold, the sweep records SVC as `pruned`
-before fitting and logs the 200 MiB kernel-cache limit. SVC uses Platt
-scaling for probability metrics and exports calibrated probabilities for
+together exceed 7,240 training rows in a fold or the final refit, the sweep
+records SVC as `pruned` before fitting and logs the 200 MiB kernel-cache limit.
+SVC uses Platt scaling for probability metrics and exports calibrated probabilities for
 `scm predict`. Ridge and `linear_svc` classification heads export the same
 binary sigmoid or multiclass softmax of their decision scores. kNN probability
 metrics use neighbor vote fractions, and prototype metrics use a softmax of the

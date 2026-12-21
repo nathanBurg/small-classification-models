@@ -431,6 +431,7 @@ impl Sweeper {
                 &all_rows
             }
         };
+        let refit_split = (refit, holdout.map(|(_, test)| test));
         let budget = [
             self.config.time_budget.map(|limit| (limit, "time_budget")),
             self.config.max_minutes.map(|minutes| (Duration::from_secs(u64::from(minutes) * 60), "max_minutes")),
@@ -510,7 +511,7 @@ impl Sweeper {
                 }
             }
             let seed = trial_seed(self.config.seed, if portable { index } else { ran.len() })?;
-            let mut run = run_trial(data, spec, (next_id, seed), &folds, (task, metric, class_indices.as_deref()), &mut cache, holdout);
+            let mut run = run_trial(data, spec, (next_id, seed), &folds, (task, metric, class_indices.as_deref()), &mut cache, refit_split);
             next_id += 1;
             let mut trial = trial_result(splits, &run, trial_config, digest, seed)?;
             if self.measure_objectives && trial.status == TrialStatus::Ok {
@@ -822,18 +823,23 @@ fn run_trial(
     folds: &[(Vec<usize>, Vec<usize>)],
     (task, metric, class_indices): (Task, &str, Option<&[i32]>),
     cache: &mut FeatureCache<'_>,
-    holdout: Option<(&[usize], &[usize])>,
+    (refit, holdout_test): (&[usize], Option<&[usize]>),
 ) -> Ran {
     let mut metrics = BTreeMap::<String, Vec<f64>>::new();
     let mut holdout_metrics = None;
     let mut fit_seconds = 0.0;
-    let splits = folds.iter().map(|(train, val)| (train.as_slice(), val.as_slice())).chain(holdout);
     if task == Task::Classification && matches!(spec, Spec::Svc(..) | Spec::AppBaselineSvc) {
-        if let Some(rows) = oversized_svc_pair(&data.labels, splits.clone().map(|(train, _)| train)) {
+        if let Some(rows) = oversized_svc_pair(&data.labels, folds.iter().map(|(train, _)| train.as_slice())) {
             let reason = svc_exclusion_reason(format_args!("a training fold uses {rows} rows for one class pair"));
             return unranked(index, spec, TrialStatus::Pruned, reason);
         }
+        if let Some(rows) = oversized_svc_pair(&data.labels, std::iter::once(refit)) {
+            let reason = svc_exclusion_reason(format_args!("the refit uses {rows} rows for one class pair"));
+            return unranked(index, spec, TrialStatus::Pruned, reason);
+        }
     }
+    let holdout = holdout_test.map(|test| (refit, test));
+    let splits = folds.iter().map(|(train, val)| (train.as_slice(), val.as_slice())).chain(holdout);
     for (fold, (train, val)) in splits.enumerate() {
         let key = (cache.token.clone(), fold);
         let features = match cache.fitted.entry(key) {
@@ -1825,7 +1831,7 @@ mod budget_tests {
             fitted: HashMap::new(),
         };
         for spec in [Spec::Mlp(4, 20, None), Spec::Lightgbm(4, 4, 1, None), Spec::Xgboost(4, 3, None)] {
-            let trial = run_trial(&data, &spec, (0, 0), &folds, (Task::Classification, "accuracy", None), &mut cache, None);
+            let trial = run_trial(&data, &spec, (0, 0), &folds, (Task::Classification, "accuracy", None), &mut cache, (&[0, 1, 2, 3], None));
             let (_, error) = trial.error.unwrap();
             assert!(error.contains("single-class training fold"), "{error}");
             assert!(fit_rows(&spec, &data, &[0, 1, 2, 3], None, 0).is_ok());

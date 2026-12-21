@@ -389,45 +389,13 @@ pub fn subsample_train(table: &PatchTable, train_rows: &[usize], seed: u64, fold
 pub use crate::SVC_KERNEL_MAX_ROWS;
 
 /// A pruned `svc` entry for the sweep log when SVC is left out of the candidates.
-fn svc_excluded_trial(rows: usize, index: usize) -> scm_core::TrialResult {
-    use scm_core::{ModelFamily, TrainerBackend, TrialConfig, TrialResult, TrialStatus};
-    let mut trial = TrialResult {
-        schema_version: 1,
-        trial_id: format!("t-{index:04}"),
-        status: TrialStatus::Pruned,
-        config: TrialConfig {
-            features: scm_core::FeatureConfig {
-                encoders: Vec::new(),
-                fusion: Default::default(),
-                ops: Vec::new(),
-            },
-            family: ModelFamily::Svc,
-            backend: TrainerBackend::Rust,
-            params: std::collections::HashMap::from([("C".to_owned(), serde_json::json!(10)), ("probability".to_owned(), serde_json::json!(true))]),
-        },
-        config_hash: String::new(), // filled below
-        seed: 0,
-        cv: None,
-        limits: None,
-        encoder_fingerprints: None,
-        cv_metrics: None,
-        cv_metrics_std: None,
-        cv_metrics_n_folds: None,
-        holdout_metrics: None,
-        head_bytes: None,
-        artifact_bytes: None,
-        head_ms_p50: None,
-        head_ms_p95: None,
-        encoder_ms_p50: None,
-        encoder_ms_p95: None,
-        hardware_profile: None,
-        peak_rss_mb: None,
-        fit_seconds: None,
-        runtime: "rust".into(),
-        error: Some(crate::svc_exclusion_reason(format_args!("the refit uses {rows} patch rows"))),
-    };
-    trial.config_hash = scm_core::config_hash(&serde_json::to_value(&trial.config).expect("trial config serializes")).unwrap_or_default();
-    trial
+fn svc_excluded_trial(sweeper: &crate::Sweeper, rows: u32, index: usize) -> Result<scm_core::TrialResult> {
+    let spec = crate::Spec::AppBaselineSvc;
+    let config = crate::trial_config(&spec, &sweeper.ops, sweeper.preset_encoder.as_deref());
+    let digest = crate::trial_digest(&config)?;
+    let reason = crate::svc_exclusion_reason(format_args!("the refit uses {rows} patch rows"));
+    let run = crate::unranked(index, &spec, scm_core::TrialStatus::Pruned, reason);
+    crate::trial_result("image_grouped", &run, config, digest, crate::trial_seed(sweeper.config.seed, index)?)
 }
 
 pub const MAX_PIXELS_PER_IMAGE: usize = 4_096;
@@ -535,7 +503,7 @@ pub fn fit(args: &crate::SweepArgs<'_>, table: &PatchTable) -> std::result::Resu
 /// Fit a candidate on the same held-out images as the reference table.
 pub fn fit_grouped(args: &crate::SweepArgs<'_>, table: &PatchTable, groups: &PatchTable) -> std::result::Result<(crate::SweepResult, Option<scm_models::Pipeline>), scm_core::CliError> {
     use crate::{Family, FitOutcome, SweepConfig, Sweeper, tabular::lift};
-    use scm_core::{CliError, TrialLimits};
+    use scm_core::{CliError, TrialLimits, TrialStatus};
     use std::time::{Duration, Instant};
 
     let invalid = |message| CliError::new("INVALID_INPUT", message);
@@ -631,11 +599,12 @@ pub fn fit_grouped(args: &crate::SweepArgs<'_>, table: &PatchTable, groups: &Pat
     }
     match outcome.map_err(lift)? {
         FitOutcome::Complete(mut result) => {
+            if svc_excluded {
+                result.trials.push(svc_excluded_trial(&sweeper, n_train, result.trials.len()).map_err(lift)?);
+            }
             if let Some(summary) = &mut result.summary {
                 summary.dataset.n_train = n_train;
-            }
-            if svc_excluded {
-                result.trials.push(svc_excluded_trial(n_train as usize, result.trials.len()));
+                summary.n_trials.pruned = result.trials.iter().filter(|trial| trial.status == TrialStatus::Pruned).count() as u32;
             }
             let features = result.features.take();
             Ok((*result, features))
