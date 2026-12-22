@@ -1,5 +1,32 @@
 # Install
 
+## Prebuilt binaries
+
+Install the latest [GitHub release](https://github.com/nathanBurg/small-classification-models/releases)
+on Linux (x86_64 or aarch64, glibc) or macOS (arm64).
+The older v0.1.1 release has only the Linux x86_64 archive.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nathanBurg/small-classification-models/main/scripts/install.sh | sh
+```
+
+The installer checks the archive against the release's `SHA256SUMS` using
+`sha256sum` or `shasum -a 256` before extracting `scm` into `~/.local/bin`.
+Add that directory to your `PATH` and run `scm --version`. Prebuilt binaries
+require neither Rust nor OpenSSL development tools.
+
+When piped to `sh`, the installer selects the matching archive from the latest
+release. In a checkout, `scripts/install.sh` defaults to the workspace version
+in `Cargo.toml`. Set `SCM_VERSION` without the leading `v` to pin a version,
+or `SCM_TARGET` to override platform detection. For example, to check a
+release from a checkout without installing it, run `scripts/install.sh --dry-run`.
+
+Use `--prefix DIR` or `SCM_PREFIX` to change the destination. Use `--source`
+or `SCM_RELEASE_BASE` to select a local directory, `file://` directory or HTTPS
+release URL. Command-line options take precedence. The installer rejects
+HTTP downloads, unsafe archive paths and links. It replaces an existing
+`scm` symlink without following it.
+
 ## Build the Rust CLI
 
 From the repository root, use the toolchain pinned in `rust-toolchain.toml`.
@@ -22,17 +49,10 @@ For Rust `scm train`, start with tabular features in CSV or Parquet.
 Raw image and text folders are outside that training path. See the
 [encoder guide](encoders.md) for the separate Rust text embedding command.
 
-Release archives are published on the GitHub Releases page as
-`scm-<version>-<target>.tar.gz` with a `SHA256SUMS` file. For 0.3.2, the
-x86_64 Linux archive is provided. For other platforms, build from source.
-
-## Rust CLI build
-
-Build with Rust 1.85 or newer using `cargo build -p scm-cli`. The default
-CPU encoder backend uses `ort` 2.0.0-rc.10. On a cold build, `ort-sys`
+The default CPU encoder backend uses `ort` 2.0.0-rc.10. On a cold build, `ort-sys`
 downloads and verifies a SHA-256-pinned ONNX Runtime 1.22 archive from
 `cdn.pyke.io`. On Linux it reuses the extracted runtime in
-`~/.cache/ort.pyke.io`. On Linux, only the `ort-sys` build script uses
+`~/.cache/ort.pyke.io`. Only the `ort-sys` build script uses
 native-tls for that download. Install `libssl-dev` and `pkg-config` for the
 downloader and `g++` for linking ONNX Runtime on Debian or Ubuntu.
 
@@ -47,84 +67,47 @@ Windows builds keep the system TLS stack (Schannel) so they need no C compiler f
 Windows builds use the encoder stub. To build the stub on other platforms,
 run `cargo build -p scm-cli --no-default-features`.
 
-## Prebuilt Linux binary
+## Package a release binary
 
-From a checkout of the matching release, install the published archive with
-`scripts/install.sh --binary`. To install from locally packaged archives,
-run `scripts/install.sh --binary --source dist/release`.
-
-To build and package either Linux GNU target, run the corresponding command
-on Linux (Cargo downloads dependencies unless CARGO_NET_OFFLINE is set).
-Cross-compiling also requires the Rust target, Zig, and `cargo-zigbuild`.
+Run the command for the build host. macOS packaging uses Xcode Command
+Line Tools and Python 3. Linux cross-builds require the Rust target, Zig
+and `cargo-zigbuild`.
 
 ```bash
 scripts/package_release.sh --target x86_64-unknown-linux-gnu
 scripts/package_release.sh --target aarch64-unknown-linux-gnu
+scripts/package_release.sh --target aarch64-apple-darwin
 ```
 
-The packager writes the archive and updates `dist/release/SHA256SUMS`.
-Pass `--binary PATH` to package an existing binary for the selected target.
-Maintainers publish the archives and checksums to GitHub Releases separately.
+Pass `--binary PATH` to package an existing binary. The packager writes
+`scm-<version>-<target>.tar.gz` and updates `SHA256SUMS` in `dist/release/`.
+To install from that directory, run `scripts/install.sh --binary --source dist/release`.
 
-## Release binary
+Each release archive contains the `scm` binary (top-level member) and the
+license files `LICENSE`, `licenses/THIRD_PARTY_NOTICES.md`,
+`licenses/DINOv3-LICENSE.md`, `licenses/onnxruntime/LICENSE`,
+`licenses/onnxruntime/ThirdPartyNotices.txt`, and
+`licenses/parquet-NOTICE.txt`, as regular files only (no directory entries).
 
-Build the release CLI with `cargo build --release --locked -p scm-cli`.
-For a local release source, package the binary as the top-level `scm` member
-of `scm-<version>-<target>.tar.gz`. For Windows, use a `.zip` archive with
-`scm.exe`. Include the license files alongside the binary: `LICENSE`,
-`licenses/THIRD_PARTY_NOTICES.md`, `licenses/DINOv3-LICENSE.md`,
-`licenses/onnxruntime/LICENSE`, `licenses/onnxruntime/ThirdPartyNotices.txt`,
-and `licenses/parquet-NOTICE.txt`. Add only regular files, not directory
-entries, because the installer rejects archives that contain directories or
-other non-file members. For example:
-
-```sh
-tar --owner=0 --group=0 --numeric-owner -czf dist/release/scm-<version>-<target>.tar.gz \
-  scm LICENSE licenses/THIRD_PARTY_NOTICES.md licenses/DINOv3-LICENSE.md \
-  licenses/onnxruntime/LICENSE licenses/onnxruntime/ThirdPartyNotices.txt \
-  licenses/parquet-NOTICE.txt
-```
-
-Put the archive in `dist/release/` with a `SHA256SUMS` file in
-`sha256sum` format (64 hex digits, two spaces, then the filename).
-The installer reads `workspace.package.version` from `Cargo.toml` unless
-`SCM_VERSION` is set.
-
-The installer detects `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
-`aarch64-apple-darwin`, `x86_64-apple-darwin`, and `x86_64-pc-windows-msvc`.
-Set `SCM_TARGET` to override detection.
-
-`scripts/install.sh --binary` checks the matching SHA-256 entry before
-extracting. The default prefix is `$HOME/.local/bin`. Override it with
-`--prefix` or `SCM_PREFIX`. With `--dry-run`, the installer checks the checksum
-and prints the plan without writing to the prefix.
-
-`--source` overrides `SCM_RELEASE_BASE`. The default is the GitHub release download
-URL for `v0.3.2`. HTTPS downloads require
-`curl --proto '=https' --proto-redir '=https'`. The installer refuses
-`http://` and copies files directly from `file://` and local directories.
-
-The installer lists members with `tar` or `unzip` and refuses absolute
-paths, parent traversal, and non-regular members, including links and
-directories. It extracts only `scm` or `scm.exe`, sets the staged file to
-mode `755`, and renames it over the destination. This replaces an existing
-symlink. The installer removes temporary files on exit.
-
-```bash
-scripts/install.sh --binary --source dist/release --prefix "$HOME/.local/bin"
-```
-
-The installer uses `sha256sum` when available and `shasum -a 256` otherwise.
+Pushing a tag matching the workspace version (`v<version>`) to the public
+repository builds and smoke-tests each native binary, attaches the three
+archives and combined checksums to the GitHub release, and publishes the
+container image. A manual Release workflow run only builds and tests the
+binary artifacts.
 
 ## Container image
 
-Build the serving image from the repository root with the provided Dockerfile.
+The GHCR image supports Linux amd64 and arm64. Use `latest` or the release
+version without the leading `v`. Mount a saved model directory readable by
+UID 10001 at `/model`. The entrypoint runs `scm serve` on port 8000. Keep the
+host port on loopback because the server has no authentication or TLS.
 
 ```bash
-docker build -t scm-serve .
+docker run --rm -p 127.0.0.1:8000:8000 -v "$PWD/model:/model:ro" ghcr.io/nathanburg/small-classification-models:latest
 ```
 
-The project does not publish container images to any registry.
+To build locally, run `docker build -t scm-serve .` from the repository root
+and substitute `scm-serve` for the image above.
 
 ## Install smoke
 

@@ -22,12 +22,21 @@ In 2023, the DINOv2 paper showed that a frozen foundation model can produce gene
 
 ## Install
 
-From the repository root, build with the toolchain pinned in `rust-toolchain.toml`:
+Install the latest release on Linux (x86_64 or aarch64, glibc) or macOS
+(arm64). The installer verifies SHA-256 before writing `~/.local/bin/scm`.
 
 ```bash
-cargo build --locked -p scm-cli
-export PATH="$PWD/target/debug:$PATH"
-scm --help
+curl -fsSL https://raw.githubusercontent.com/nathanBurg/small-classification-models/main/scripts/install.sh | sh
+```
+
+Add `~/.local/bin` to your `PATH` and run `scm --help`. To build from source,
+run `cargo build --locked -p scm-cli` from the repository root.
+
+To serve a saved model with Docker, mount its directory read-only at `/model`
+and publish the server's port 8000 on localhost.
+
+```bash
+docker run --rm -p 127.0.0.1:8000:8000 -v "$PWD/model:/model:ro" ghcr.io/nathanburg/small-classification-models:latest
 ```
 
 See [installation notes](docs/install.md) and the [development setup](CONTRIBUTING.md).

@@ -811,9 +811,10 @@ numbers, booleans, and null (an empty CSV cell). Multilabel rows use `labels` an
 
 Errors use `{"error":{"code":"CODE","message":"MSG"}}`.
 
-### Container (local only)
+### Container
 
-Build the image from the repository root and mount a model directory read-only.
+Use the [published image](install.md#container-image) or build from the
+repository root and mount a model directory read-only.
 
 ```bash
 docker build -t scm-serve .
@@ -822,7 +823,7 @@ docker run --rm -p 127.0.0.1:8000:8000 -v "$PWD/model:/model:ro" scm-serve
 
 Inside the container, the server binds to `0.0.0.0:8000` with `--allow-remote`.
 Publish the port on `127.0.0.1` on the host because the server has no authentication
-or TLS. The Origin check still applies. This project publishes no container image.
+or TLS. The Origin check still applies.
 `scripts/docker_context_check.sh` (run by `scripts/ci.sh`, no Docker needed) checks that `.dockerignore`
 keeps every build input and that the builder-stage `COPY` lines cover them; `--build` assembles only those
 `COPY` sources and runs the release build there.

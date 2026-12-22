@@ -38,9 +38,11 @@ if [[ -z $target || -z $binary ]]; then
   host=$(cd "$root" && rustc -vV | awk '$1 == "host:" {print $2}')
   target=${target:-$host}
 fi
+os=$(uname -s)
 case "$target" in
   x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu) ;;
-  *) die "unsupported target '$target' (expected x86_64-unknown-linux-gnu or aarch64-unknown-linux-gnu)" ;;
+  aarch64-apple-darwin) [[ $os == Darwin ]] || die "$target requires macOS" ;;
+  *) die "unsupported target '$target'" ;;
 esac
 
 if [[ -z $version ]]; then
@@ -86,8 +88,12 @@ for file in "${licenses[@]}"; do
   install -m 644 -- "$root/$file" "$stage/$file"
 done
 
-# Inspect the staged ELF without executing it, including for cross builds.
-if command -v readelf >/dev/null; then
+# Inspect the staged binary without executing it, including for cross builds.
+if [[ $target == aarch64-apple-darwin ]]; then
+  otool -L -arch all "$stage/scm" > "$stage/dynamic"
+  # otool can report a non-object file and still exit successfully.
+  grep -q ' (compatibility version ' "$stage/dynamic" || die 'cannot inspect Mach-O dependencies'
+elif command -v readelf >/dev/null; then
   readelf -d -- "$stage/scm" > "$stage/dynamic"
 elif command -v objdump >/dev/null; then
   objdump -p -- "$stage/scm" > "$stage/dynamic"
@@ -95,7 +101,8 @@ else
   die 'need readelf or objdump to inspect ELF dependencies'
 fi
 if awk '
-  ($1 == "NEEDED" || $2 == "(NEEDED)") && $NF ~ /(^|\[|\/)lib(ssl|crypto)\.so(\.|\]|$)/ {
+  /(^|[[:space:]\/])lib(ssl|crypto)(\.[0-9.]+)?\.dylib[[:space:]]/ ||
+  (($1 == "NEEDED" || $2 == "(NEEDED)") && $NF ~ /(^|\[|\/)lib(ssl|crypto)\.so(\.|\]|$)/) {
     print
     found = 1
   }
@@ -105,18 +112,37 @@ if awk '
 fi
 
 archive="scm-$version-$target.tar.gz"
-tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${SOURCE_DATE_EPOCH:-0}" \
-  --no-recursion -C "$stage" -cf - scm "${licenses[@]}" | gzip -n > "$stage/$archive"
-checksum=$(cd "$stage" && sha256sum -- "$archive")
+epoch=${SOURCE_DATE_EPOCH:-0}
+if [[ $os == Darwin ]]; then
+  # BSD tar reads the member timestamp from disk. Omit AppleDouble metadata.
+  timestamp=$(date -u -r "$epoch" '+%Y%m%d%H%M.%S')
+  TZ=UTC touch -t "$timestamp" "$stage/scm" "${licenses[@]/#/$stage/}"
+  COPYFILE_DISABLE=1 tar --format=ustar --uid 0 --gid 0 --uname root --gname root -n \
+    -C "$stage" -cf - scm "${licenses[@]}" | gzip -n > "$stage/$archive"
+  checksum=$(cd "$stage" && shasum -a 256 "$archive")
+else
+  tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$epoch" \
+    --no-recursion -C "$stage" -cf - scm "${licenses[@]}" | gzip -n > "$stage/$archive"
+  checksum=$(cd "$stage" && sha256sum -- "$archive")
+fi
 
 # Serialize manifest updates when different targets finish together.
 exec 9<"$out"
-flock -x 9
+if [[ $os == Darwin ]]; then
+  # The shell keeps the locked descriptor open until exit.
+  python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+  move=(mv -fh)
+else
+  flock -x 9
+  move=(mv -fT)
+fi
 if [[ -f $out/SHA256SUMS ]]; then
   awk -v name="$archive" '$2 != name && $2 != "*" name' "$out/SHA256SUMS" > "$stage/SHA256SUMS"
 fi
 printf '%s\n' "$checksum" >> "$stage/SHA256SUMS"
-mv -fT -- "$stage/$archive" "$out/$archive"
-mv -fT -- "$stage/SHA256SUMS" "$out/SHA256SUMS"
+for name in "$archive" SHA256SUMS; do
+  [[ ! -d $out/$name ]] || die "destination is a directory: $out/$name"
+  "${move[@]}" -- "$stage/$name" "$out/$name"
+done
 
 printf '%s  %s\n' "${checksum%% *}" "$out/$archive"
