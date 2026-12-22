@@ -2177,7 +2177,7 @@ dependencies = [
 
 [[package]]
 name = "scm-cache"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "hex",
  "scm-core",
@@ -2189,7 +2189,7 @@ dependencies = [
 
 [[package]]
 name = "scm-cli"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -2218,7 +2218,7 @@ dependencies = [
 
 [[package]]
 name = "scm-core"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "hex",
  "json-canon",
@@ -2234,7 +2234,7 @@ dependencies = [
 
 [[package]]
 name = "scm-data"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "parquet",
  "png",
@@ -2246,7 +2246,7 @@ dependencies = [
 
 [[package]]
 name = "scm-embed"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "ndarray",
  "scm-core",
@@ -2255,7 +2255,7 @@ dependencies = [
 
 [[package]]
 name = "scm-encoders"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "jpeg-decoder",
  "ndarray",
@@ -2269,7 +2269,7 @@ dependencies = [
 
 [[package]]
 name = "scm-eval"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "scm-core",
  "serde_json",
@@ -2278,7 +2278,7 @@ dependencies = [
 
 [[package]]
 name = "scm-models"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "hex",
  "libc",
@@ -2295,7 +2295,7 @@ dependencies = [
 
 [[package]]
 name = "scm-sweep"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "candle-core",
  "libc",
@@ -2313,7 +2313,7 @@ dependencies = [
 
 [[package]]
 name = "scm-sweep-metal"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "candle-core",
 ]
