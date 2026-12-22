@@ -12,8 +12,8 @@ The historical benchmark commands below come from an earlier Python implementati
 The Rust binary has no benchmark subcommand.
 
 Tabular passthrough supports CSV and Parquet. Standalone `scm embed`
-provides CPU text and DINOv2 image embedding with ONNX Runtime, using a local
-`--model-dir` and encoder metadata from the default or a selected registry.
+provides CPU text and DINOv2 image embedding with ONNX Runtime. The binary
+includes the built-in encoder registry and can fetch pinned weights on first use.
 Raw image training and sweeps, general raw-text training with MiniLM or E5,
 audio/CLAP, and fusion encoding are planned. Raw image and audio prediction
 without cached or supplied embeddings returns `NOT_IMPLEMENTED`.
@@ -48,6 +48,7 @@ jobs status JOB_ID          Show job status
 jobs cancel JOB_ID          Cancel a job
 doctor                      Check local configuration
 encoders list               List registry entries
+encoders show NAME          Show one encoder and its file pins
 encoders pull NAME          Fetch encoder files
 encoders add SPEC           Resolve an hf: encoder into the user registry
 cache stats                 Show cache statistics
@@ -82,7 +83,8 @@ A model without the field, or one whose target was not met, keeps today's labels
 For a single-encoder text model, pass strings directly with
 `scm predict --model DIR "first text" "second text"`. Each string produces one
 row. See [Hub models](hub.md) for automatic encoder downloads. For a built-in
-text encoder, first run `scm encoders pull NAME` to install its weights.
+text encoder, predict fetches missing or mismatched pinned files into the same
+local encoder cache as `scm encoders pull NAME`.
 
 ## Rust `scm predict --cache`
 
@@ -170,8 +172,11 @@ Pending text rows are sorted by token length before batching, then each
 cache key is written with its own vector in dataset order.
 JSON `data` may include `items_per_second` (dataset rows divided by the
 embed pass). Existing fields are unchanged.
-`--registry` selects encoder metadata and defaults to `SCM_ENCODERS_JSON`
-or `contracts/encoders.json`.
+For a built-in encoder, `scm embed ./images --encoder dinov2-small` needs
+neither `--registry` nor `--model-dir`. It verifies the pinned files in
+`~/.cache/scm/encoders/dinov2-small` (or `$SCM_ENCODERS_DIR/dinov2-small`)
+and downloads missing or mismatched files. Use `--model-dir DIR` to load local
+weights directly, or prefetch the default cache with `scm encoders pull dinov2-small`.
 `--encoder hf:<repo_id>` or `--encoder hf:<repo_id>@<revision>` resolves a
 sentence-transformers text encoder or an image encoder on first use and
 writes the pinned entry to `$SCM_HOME/encoders.json`. With an `hf:` reference,
@@ -184,12 +189,11 @@ scm embed ./images --encoder hf:<owner>/<vision-repo>
 
 Exit 6: no `ort` feature, a non-CPU device, an unsupported encoder, text pairs,
 or a dataset whose modalities do not match the encoder. Exit 4: missing dataset, model directory, or registry.
-Exit 5: bad `items.parquet`, bad `content_sha256`, an invalid Hub export,
-or a missing required `--model-dir`. Exit 7
+Exit 5: bad `items.parquet`, bad `content_sha256`, or an invalid Hub export. Exit 7
 (`TRAIN_FAILED`): encoder load, a batch, cache I/O, or `spec.json`.
 
 `items.parquet` has `item_id`, `content_sha256` (SHA-256 of UTF-8 NFC), the
-text column, and `label`. `--model-dir` is `{name}.onnx` plus `tokenizer.json`.
+text column, and `label`. A local text model directory contains the ONNX model and `tokenizer.json`.
 For images, use paths relative to `source.uri` and hash the raw file bytes.
 `--cache` matches `scm predict --cache`. Stdout `data` uses absolute `dataset_dir` and
 `cache_root`, plus `modality` (`text` or `image`), `task` from `dataset.json`, and
@@ -281,12 +285,19 @@ with the hint `Re-run scm dataset import`.
 
 ```text
 scm encoders list [--modality MODALITY] [--json] [--registry FILE]
+scm encoders show NAME [--json] [--registry FILE]
 ```
 
-Same fields and exit codes as Python `scm encoders list`. Human output is
+For `list`, human output is
 `name`, `modality`, `dim`. An unknown modality is exit 5 (`INVALID_INPUT`).
-`--registry` is Rust-only (`SCM_ENCODERS_JSON` or `contracts/encoders.json`
-otherwise). The command does not need the `ort` feature.
+`show` prints the full registry entry, including ONNX file pins when available.
+
+Registry lookup uses `--registry FILE` first, then a nonempty `SCM_ENCODERS_JSON`.
+A missing explicit file is an error. With neither override, SCM searches the current
+directory and its ancestors for `contracts/encoders.json` or `encoders/registry.json`,
+then falls back to the built-in copy. It also includes entries from
+`$SCM_HOME/encoders.json` whose names are absent from the default registry.
+Listing and showing encoders work without the `ort` feature.
 
 ## Rust `scm encoders pull`
 
@@ -624,11 +635,9 @@ encoder modality is text. Evaluate encodes each item with that encoder and
 the embedding cache `scm embed` uses, keyed by the manifest encoder
 fingerprint. `--cache` sets the cache root; omitted, or passed with no
 directory, it uses `SCM_CACHE_DIR` or `~/.cache/scm/embeddings`. Rows already
-in that cache are not encoded again. A cache miss, and `--latency`, need
-`--model-dir`: the local ONNX directory (`{encoder}.onnx` and
-`tokenizer.json`), the same flag as `scm embed`. The encoder spec comes from
-`spec.json` in that cache, or from `--registry`, `SCM_ENCODERS_JSON`, or
-`contracts/encoders.json`. Metrics match scoring those cached embeddings
+in that cache are skipped. For cache misses and `--latency`, evaluate uses the
+registry and verified encoder cache described under `scm embed`. With an explicit
+`--model-dir`, it loads local weights and prefers the cached `spec.json` when present. Metrics match scoring those cached embeddings
 from `data.csv`. Raw image scoring is not implemented yet (exit 6,
 `NOT_IMPLEMENTED`, `raw image scoring is not implemented yet`). Audio
 encoders are not implemented (exit 6, `audio encoders are not implemented`).
@@ -660,8 +669,7 @@ for classification.
 Rust-only `--latency` reports `threads` (`--max-threads` or 1), `hardware_profile` (`local`), and
 `encoder_ms_p50`, `encoder_ms_p95`, `head_ms_p50`, `head_ms_p95` (batch size 1, 20 warm-ups, 200 measurements).
 On raw tabular data it times the fitted tabular encoder and the head. On an
-imported text dataset it times one item's text encoder and the head, and
-requires `--model-dir`. An embeddings `data.csv` rejects `--latency` with
+imported text dataset it times one item's text encoder and the head. An embeddings `data.csv` rejects `--latency` with
 exit 5.
 
 ## Rust `scm export`

@@ -106,11 +106,11 @@ enum Commands {
         #[arg(long, value_parser = embed::parse_threads)]
         threads: Option<u32>,
 
-        /// Local directory with `{encoder}.onnx` and `tokenizer.json`
+        /// Use local encoder files in place of the default download cache
         #[arg(long)]
         model_dir: Option<std::path::PathBuf>,
 
-        /// Encoder registry JSON. Defaults to `SCM_ENCODERS_JSON` or `contracts/encoders.json`.
+        /// Override the default encoder registry (also settable with `SCM_ENCODERS_JSON`).
         #[arg(long)]
         registry: Option<std::path::PathBuf>,
     },
@@ -196,7 +196,7 @@ enum Commands {
         #[arg(long)]
         latency: bool,
 
-        /// Local ONNX directory (`{encoder}.onnx` and `tokenizer.json`)
+        /// Use local encoder files in place of the default download cache
         #[arg(long)]
         model_dir: Option<std::path::PathBuf>,
 
@@ -204,7 +204,7 @@ enum Commands {
         #[arg(long, num_args = 0..=1, default_missing_value = "")]
         cache: Option<String>,
 
-        /// Encoder registry JSON. Defaults to `SCM_ENCODERS_JSON` or `contracts/encoders.json`.
+        /// Override the default encoder registry (also settable with `SCM_ENCODERS_JSON`).
         #[arg(long)]
         registry: Option<std::path::PathBuf>,
     },
@@ -358,7 +358,17 @@ enum EncodersCommands {
         #[arg(long)]
         modality: Option<String>,
 
-        /// Encoder registry JSON. Defaults to `SCM_ENCODERS_JSON` or `contracts/encoders.json`.
+        /// Override the default encoder registry (also settable with `SCM_ENCODERS_JSON`).
+        #[arg(long)]
+        registry: Option<std::path::PathBuf>,
+    },
+
+    /// Show an encoder's registry entry
+    Show {
+        /// Encoder name
+        name: String,
+
+        /// Override the default encoder registry (also settable with `SCM_ENCODERS_JSON`).
         #[arg(long)]
         registry: Option<std::path::PathBuf>,
     },
@@ -368,7 +378,7 @@ enum EncodersCommands {
         /// Encoder name
         name: String,
 
-        /// Encoder registry JSON. Defaults to `SCM_ENCODERS_JSON` or `contracts/encoders.json`.
+        /// Override the default encoder registry (also settable with `SCM_ENCODERS_JSON`).
         #[arg(long)]
         registry: Option<std::path::PathBuf>,
 
@@ -624,6 +634,12 @@ fn run_command(cmd: &Commands, json: bool, save: impl FnOnce(Value)) -> Result<(
     {
         return encoders::list(modality.as_deref(), registry.as_deref(), json);
     }
+    if let Commands::Encoders {
+        command: EncodersCommands::Show { name, registry },
+    } = cmd
+    {
+        return encoders::show(name, registry.as_deref(), json);
+    }
     if let Commands::Init { path } = cmd {
         return init::run(path, json);
     }
@@ -825,6 +841,7 @@ fn run_command(cmd: &Commands, json: bool, save: impl FnOnce(Value)) -> Result<(
         Commands::Doctor { .. } => "doctor",
         Commands::Encoders { command } => match command {
             EncodersCommands::List { .. } => "encoders list",
+            EncodersCommands::Show { .. } => "encoders show",
             EncodersCommands::Pull { .. } => "encoders pull",
             EncodersCommands::Add { .. } => "encoders add",
         },

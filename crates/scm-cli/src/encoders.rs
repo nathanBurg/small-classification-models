@@ -1,11 +1,22 @@
 use std::collections::BTreeSet;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use scm_core::{CliError, Modality};
+use scm_core::{CliError, EncoderSpec, Modality};
 use serde_json::{Value, json};
 use ureq::http::{HeaderValue, Request, Uri};
+
+pub fn show(name: &str, registry: Option<&Path>, json_mode: bool) -> Result<(), CliError> {
+    let specs = load_merged(registry)?;
+    let spec = scm_encoders::lookup_encoder(&specs, name).map_err(crate::embed::core_err)?;
+    let entry = crate::REDACTOR.data(json!(spec), json_mode);
+    if json_mode {
+        return print_json(&json!({"command": "encoders.show", "encoder": entry}));
+    }
+    println!("{entry:#}");
+    Ok(())
+}
 
 pub fn list(
     modality: Option<&str>,
@@ -158,6 +169,37 @@ pub(crate) fn encoder_dest(name: &str, out: Option<&Path>) -> std::path::PathBuf
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from("/"));
     home.join(".cache/scm/encoders").join(name)
+}
+
+pub(crate) fn local_model_dir(dir: &Path) -> Result<PathBuf, CliError> {
+    if dir.is_dir() {
+        return Ok(dir.to_path_buf());
+    }
+    Err(CliError::new(
+        "NOT_FOUND",
+        format!("model directory not found: {}", dir.display()),
+    ))
+}
+
+pub(crate) fn cached_model_dir(spec: &EncoderSpec) -> Result<PathBuf, CliError> {
+    if spec.onnx.is_none() {
+        return Err(CliError::new(
+            "INVALID_INPUT",
+            format!(
+                "{} has no ONNX pins; pass --model-dir with the local ONNX directory",
+                spec.name
+            ),
+        ));
+    }
+    if !safe_encoder_name(&spec.name) {
+        return Err(CliError::new(
+            "INVALID_INPUT",
+            format!("encoder name {} is not a single path segment", spec.name),
+        ));
+    }
+    let dest = encoder_dest(&spec.name, None);
+    hf_spec::ensure_files(spec, &dest)?;
+    Ok(dest)
 }
 
 fn hf_token() -> Option<String> {

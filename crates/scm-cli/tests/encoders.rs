@@ -521,6 +521,87 @@ fn isolated(dir: &Path, endpoint: &str) -> Command {
     cmd
 }
 
+#[track_caller]
+fn json_result(cmd: &mut Command, code: i32) -> Value {
+    let output = cmd.arg("--json").output().unwrap();
+    assert_eq!(output.status.code(), Some(code), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn standalone_registry_and_explicit_overrides() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let cmd = || isolated(root, "http://127.0.0.1:1");
+    let show = json_result(cmd().args(["encoders", "show", "dinov2-small"]), 0);
+    let mut spec: scm_core::EncoderSpec =
+        serde_json::from_value(show["data"]["encoder"].clone()).unwrap();
+    assert_eq!(spec.model_id, "facebook/dinov2-small");
+    let user = root.join("scm/encoders.json");
+    spec.dim = 1;
+    scm_encoders::upsert_encoder(&user, &spec).unwrap();
+    spec.name = "user-image".into();
+    scm_encoders::upsert_encoder(&user, &spec).unwrap();
+    let list = json_result(cmd().args(["encoders", "list"]), 0);
+    let rows = list["data"]["encoders"].as_array().unwrap();
+    assert!(rows.iter().any(|row| row["name"] == "user-image"));
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row["name"] == "dinov2-small")
+            .count(),
+        1
+    );
+    assert_eq!(rows[0]["dim"], 384);
+
+    for flag in [None, Some("flag.json")] {
+        let mut list = cmd();
+        list.args(["encoders", "list"])
+            .env("SCM_ENCODERS_JSON", "env.json");
+        if let Some(path) = flag {
+            list.args(["--registry", path]);
+        }
+        let error = json_result(&mut list, 4);
+        let path = flag.unwrap_or("env.json");
+        assert_eq!(
+            error["error"]["message"],
+            format!("encoder registry not found: {path}")
+        );
+    }
+}
+
+#[cfg(all(feature = "ort", not(windows)))]
+fn text_dataset() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../scm-data/tests/fixtures/oracle/regression")
+}
+
+#[cfg(all(feature = "ort", not(windows)))]
+#[test]
+fn standalone_pull_and_embed_enforce_the_bundled_pins() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (endpoint, requests) = mock_hub(vec![(200, None, HUB_BYTES); 2]);
+    let cmd = || isolated(root, &endpoint);
+    let dataset = text_dataset();
+    for args in [
+        &["encoders", "pull", "minilm-l6"][..],
+        &["embed", dataset.to_str().unwrap(), "--encoder", "minilm-l6"],
+    ] {
+        let err = json_result(cmd().args(args), 5);
+        assert!(
+            err["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("ONNX size mismatch for model.onnx")
+        );
+    }
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].starts_with("GET /nathanb1/scm-minilm-l6-onnx/resolve/"));
+    assert_eq!(requests[0].lines().next(), requests[1].lines().next());
+    let cached = root.join(".cache/scm/encoders/minilm-l6/model.onnx");
+    assert!(!cached.exists());
+}
+
 #[test]
 fn anonymous_pull_and_encoder_denials_explain_hf_token() {
     let root = tempfile::tempdir().unwrap();
@@ -925,6 +1006,66 @@ mod text_model {
         assert_eq!(progress.lines().count(), usize::from(fetch), "{progress}");
         let data: Value = serde_json::from_slice(&out.stdout).unwrap();
         data["data"]["rows"].clone()
+    }
+
+    #[test]
+    fn named_encoder_shares_verified_weights_across_pull_embed_and_predict() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let src = root.join("source");
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("model.onnx"), ONNX).unwrap();
+        fs::write(src.join("tokenizer.json"), TOKENIZER).unwrap();
+        let cmd = |args: &[&str]| {
+            let mut command = isolated(root, "http://127.0.0.1:1");
+            command.args(args);
+            command
+        };
+        let fetch = |args: &[&str]| json_result(cmd(args).env("SCM_ENCODER_SRC", &src), 0);
+        // Substitute a miniature pinned export for the 90 MB MiniLM graph.
+        let specs = scm_encoders::builtin_registry().unwrap();
+        let mut spec = scm_encoders::lookup_encoder(&specs, "minilm-l6")
+            .unwrap()
+            .clone();
+        spec.dim = 2;
+        for pin in &mut spec.onnx.as_mut().unwrap().files {
+            let bytes = fs::read(src.join(&pin.path)).unwrap();
+            pin.size = bytes.len() as u64;
+            pin.sha256 = scm_core::content_hash_bytes(&bytes);
+        }
+        scm_encoders::upsert_encoder(&root.join("contracts/encoders.json"), &spec).unwrap();
+        let dest = root.join(".cache/scm/encoders/minilm-l6");
+        let pull = fetch(&["encoders", "pull", "minilm-l6"]);
+        let installed = Path::new(pull["data"]["dest"].as_str().unwrap());
+        assert_eq!(installed, dest.canonicalize().unwrap());
+
+        let data = text_dataset();
+        let data = data.to_str().unwrap();
+        let embed = ["embed", data, "--encoder", "minilm-l6", "--threads", "1"];
+        assert_eq!(json_result(&mut cmd(&embed), 0)["success"], true);
+        // Repair only the same-size corrupt file. The source has no tokenizer.
+        let graph = dest.join("model.onnx");
+        fs::write(&graph, vec![0; ONNX.len()]).unwrap();
+        fs::remove_file(src.join("tokenizer.json")).unwrap();
+        json_result(cmd(&embed).args(["--model-dir", "missing"]), 4);
+        fetch(&embed);
+        assert_eq!(fs::read(&graph).unwrap(), ONNX);
+
+        let sweep = [
+            "sweep",
+            data,
+            "--out",
+            "run",
+            "--folds",
+            "2",
+            "--max-trials",
+            "1",
+        ];
+        json_result(&mut cmd(&sweep), 0);
+        fs::remove_file(&graph).unwrap();
+        let prediction = fetch(&["predict", "--model", "run/model", "hello"]);
+        assert_eq!(prediction["data"]["rows"][0]["input"], "hello");
+        assert_eq!(fs::read(graph).unwrap(), ONNX);
     }
 
     #[test]

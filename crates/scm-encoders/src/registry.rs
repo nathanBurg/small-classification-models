@@ -16,8 +16,16 @@ pub struct EncoderInfo {
 }
 
 pub fn load_registry(path: &Path) -> Result<Vec<EncoderSpec>> {
-    let file = File::open(path)?;
-    let value: serde_json::Value = serde_json::from_reader(file)?;
+    parse_registry(File::open(path)?)
+}
+
+/// Load the registry shipped in the binary using the same validation as an on-disk registry.
+pub fn builtin_registry() -> Result<Vec<EncoderSpec>> {
+    parse_registry(include_str!("../../../contracts/encoders.json").as_bytes())
+}
+
+fn parse_registry(reader: impl std::io::Read) -> Result<Vec<EncoderSpec>> {
+    let value: serde_json::Value = serde_json::from_reader(reader)?;
     let Some(obj) = value.as_object() else {
         return Err(invalid(
             "encoder registry must be a JSON object with an 'encoders' list",
@@ -77,4 +85,18 @@ pub fn encoder_info(spec: &EncoderSpec) -> EncoderInfo {
 
 pub(crate) fn invalid(message: impl Into<String>) -> Error {
     Error::InvalidInput(message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_registry_contains_the_pinned_dinov2_export() {
+        let specs = builtin_registry().unwrap();
+        let spec = lookup_encoder(&specs, "dinov2-small").unwrap();
+        let model = &spec.onnx.as_ref().unwrap().files[0];
+        assert_eq!(model.path, "model.onnx");
+        assert_eq!(model.sha256.len(), 64);
+    }
 }

@@ -77,14 +77,10 @@ fn run_with(args: Args<'_>, encode: fusion::Encode) -> Result<serde_json::Value,
     }
     let (spec, hf_model_dir) =
         crate::encoders::resolve_embed_encoder(args.encoder, args.registry, args.model_dir)?;
-    let specs = if hf_model_dir.is_some() {
-        Vec::new()
-    } else {
-        crate::encoders::load_merged(args.registry)?
-    };
     match spec.modality {
         Modality::Tabular | Modality::Multimodal => {
             let started = std::time::Instant::now();
+            let specs = crate::encoders::load_merged(args.registry)?;
             let report = fusion::run(&args, &dataset_dir, &dataset, spec, &specs, encode)?;
             let rate = items_per_second(report.n_items, started.elapsed());
             return finish(&args, &dataset_dir, &dataset, device, report, rate);
@@ -109,7 +105,7 @@ fn run_with(args: Args<'_>, encode: fusion::Encode) -> Result<serde_json::Value,
     let model_dir = if let Some(dir) = hf_model_dir {
         dir
     } else {
-        model_dir(&args)?.to_path_buf()
+        model_dir(&args, &spec)?
     };
     let job_id = format!("embed-{}", spec.name);
     crate::sweep_cmd::checkpoint()?;
@@ -331,43 +327,6 @@ fn read_spec(dir: &Path) -> Result<DatasetSpec, CliError> {
         .map_err(|err| CliError::new("INVALID_INPUT", format!("invalid dataset spec: {err}")))
 }
 
-pub(crate) fn registry_path(flag: Option<&Path>) -> Result<PathBuf, CliError> {
-    if let Some(path) = flag {
-        return existing_registry(path);
-    }
-    if let Ok(value) = std::env::var("SCM_ENCODERS_JSON") {
-        if !value.is_empty() {
-            return existing_registry(Path::new(&value));
-        }
-    }
-    let mut dir =
-        std::env::current_dir().map_err(|err| CliError::new("INTERNAL", err.to_string()))?;
-    loop {
-        let candidate = dir.join("contracts/encoders.json");
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-        if !dir.pop() {
-            break;
-        }
-    }
-    Err(CliError::new(
-        "NOT_FOUND",
-        "encoder registry not found; set SCM_ENCODERS_JSON or pass --registry",
-    ))
-}
-
-fn existing_registry(path: &Path) -> Result<PathBuf, CliError> {
-    if path.is_file() {
-        Ok(path.to_path_buf())
-    } else {
-        Err(CliError::new(
-            "NOT_FOUND",
-            format!("encoder registry not found: {}", path.display()),
-        ))
-    }
-}
-
 fn require_ort() -> Result<(), CliError> {
     if cfg!(all(feature = "ort", not(windows))) {
         Ok(())
@@ -380,22 +339,12 @@ fn require_ort() -> Result<(), CliError> {
     }
 }
 
-fn model_dir<'a>(args: &Args<'a>) -> Result<&'a Path, CliError> {
+fn model_dir(args: &Args<'_>, spec: &EncoderSpec) -> Result<PathBuf, CliError> {
     require_ort()?;
-    let model_dir = args.model_dir.ok_or_else(|| {
-        CliError::new(
-            "INVALID_INPUT",
-            "pass --model-dir with the local ONNX directory",
-        )
-        .with_hint("Rust embed does not download encoder weights")
-    })?;
-    if !model_dir.is_dir() {
-        return Err(CliError::new(
-            "NOT_FOUND",
-            format!("model directory not found: {}", model_dir.display()),
-        ));
+    match args.model_dir {
+        Some(dir) => crate::encoders::local_model_dir(dir),
+        None => crate::encoders::cached_model_dir(spec),
     }
-    Ok(model_dir)
 }
 
 fn store(

@@ -80,8 +80,7 @@ fn ort_runtime() -> Value {
 }
 
 fn encoder_status(registry: Option<&Path>) -> Map<String, Value> {
-    let specs = crate::embed::registry_path(registry)
-        .and_then(|path| scm_encoders::load_registry(&path).map_err(crate::embed::core_err));
+    let specs = crate::encoders::load_merged(registry);
     specs
         .unwrap_or_default()
         .into_iter()

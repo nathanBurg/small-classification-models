@@ -257,11 +257,11 @@ pub(super) fn encode_onnx(
     spec: &EncoderSpec,
     pending: &[&Item],
 ) -> Result<Vec<Vec<f32>>, CliError> {
-    let dir = model_dir(args)?;
+    let dir = model_dir(args, spec)?;
     if pending.is_empty() {
         return Ok(Vec::new());
     }
-    let mut encoder = scm_encoders::load_encoder(spec, dir).map_err(load_err)?;
+    let mut encoder = scm_encoders::load_encoder(spec, &dir).map_err(load_err)?;
     Ok(
         super::encode_pending(&mut encoder, pending, args.batch_size as usize)?
             .into_iter()
