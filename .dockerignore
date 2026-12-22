@@ -21,6 +21,7 @@ crates/*/tests/
 !crates/scm-cli/tests/
 crates/scm-cli/tests/*
 !crates/scm-cli/tests/embed_ort.rs
+!crates/scm-cli/tests/evaluate_text.rs
 !crates/scm-encoders/tests/
 crates/scm-encoders/tests/*
 !crates/scm-encoders/tests/encode.rs
