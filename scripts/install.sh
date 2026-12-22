@@ -20,7 +20,7 @@ trap 'exit 129' HUP
 
 usage() {
   cat <<'EOF'
-Usage: install.sh --binary [--prefix DIR] [--source DIR|URL] [--dry-run]
+Usage: install.sh [--binary] [--prefix DIR] [--source DIR|URL] [--dry-run]
        install.sh --help
 
 Verify the archive against SHA256SUMS and install scm (or scm.exe).
@@ -28,8 +28,8 @@ The prefix defaults to $HOME/.local/bin or $SCM_PREFIX.
 --dry-run verifies the checksum and prints the plan without writing the prefix.
 Sources may be a local directory, file:// directory, or https:// URL.
 HTTPS requires curl. SCM_RELEASE_BASE overrides the default release URL.
-SCM_VERSION overrides the version in Cargo.toml. SCM_TARGET overrides
-OS and CPU detection.
+SCM_VERSION overrides the checkout version or the latest release when piped.
+SCM_TARGET overrides OS and CPU detection.
 EOF
 }
 
@@ -135,7 +135,10 @@ release_version() {
     printf '%s\n' "$SCM_VERSION"
     return
   fi
+  # When piped to sh there is no checkout. Ignore the caller's Cargo.toml.
+  case ${0##*/} in sh|bash|dash|zsh) return 0 ;; esac
   _root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
+  [ -f "$_root/Cargo.toml" ] || return 0
   awk '
     /^[[:space:]]*\[/ {
       workspace = ($0 ~ /^[[:space:]]*\[workspace\.package\][[:space:]]*(#.*)?$/)
@@ -249,6 +252,15 @@ install_staged() {
 install_binary() {
   _given=$1
   _prefix=$2
+  _version=$(release_version) || die "set SCM_VERSION"
+  if [ -z "$_given" ]; then
+    _given=https://github.com/nathanBurg/small-classification-models/releases
+    if [ -n "$_version" ]; then
+      _given=$_given/download/v$_version
+    else
+      _given=$_given/latest/download
+    fi
+  fi
   _remote=0
   case "$_given" in
     [Hh][Tt][Tt][Pp]://*) die "refusing http URL" ;;
@@ -256,13 +268,11 @@ install_binary() {
     file://*) _source=${_given#file://} ;;
     *) _source=$_given ;;
   esac
-  _version=$(release_version) || die "set SCM_VERSION"
   _target=$(detect_target)
   case "$_target" in
     *windows*) _ext=zip; _member=scm.exe ;;
     *) _ext=tar.gz; _member=scm ;;
   esac
-  _name="scm-${_version}-${_target}.${_ext}"
   tmpdir=$(mktemp -d)
   _sums=$tmpdir/SHA256SUMS
   if [ "$_remote" -eq 1 ]; then
@@ -272,6 +282,22 @@ install_binary() {
     [ -f "$_source/SHA256SUMS" ] || die "checksum file not found"
     cp -- "$_source/SHA256SUMS" "$_sums"
   fi
+  if [ -z "$_version" ]; then
+    # Accept exactly one safe version for this platform in the release.
+    _version=$(awk -v suffix="-$_target.$_ext" '
+      {
+        file = $2
+        sub(/\r$/, "", file)
+        sub(/^\*/, "", file)
+        pos = length(file) - length(suffix) + 1
+        if (pos <= 5 || substr(file, pos) != suffix || file !~ /^scm-/) next
+        version = substr(file, 5, pos - 5)
+        if (version ~ /^[a-zA-Z0-9][a-zA-Z0-9.+-]*$/) { print version; matches++ }
+      }
+      END { if (matches != 1) exit 1 }
+    ' "$_sums") || die "expected one archive for $_target in SHA256SUMS; set SCM_VERSION"
+  fi
+  _name="scm-${_version}-${_target}.${_ext}"
   if ! lookup_hash "$_name" "$_sums" >/dev/null; then
     die "no SHA256SUMS entry for $_name"
   fi
@@ -300,14 +326,8 @@ install_binary() {
 }
 
 dry=0
-binary=0
 prefix=''
-source=''
-
-if [ $# -eq 0 ]; then
-  usage >&2
-  exit 1
-fi
+source=${SCM_RELEASE_BASE:-}
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -320,7 +340,6 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     --binary)
-      binary=1
       shift
       ;;
     --prefix)
@@ -343,7 +362,6 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-[ "$binary" -eq 1 ] || die "pass --binary"
 if [ -z "$prefix" ]; then
   if [ -n "${SCM_PREFIX:-}" ]; then
     prefix=$SCM_PREFIX
@@ -352,8 +370,5 @@ if [ -z "$prefix" ]; then
   else
     die "HOME is not set; pass --prefix"
   fi
-fi
-if [ -z "$source" ]; then
-  source=${SCM_RELEASE_BASE:-https://github.com/nathanBurg/small-classification-models/releases/download/v0.3.2}
 fi
 install_binary "$source" "$prefix"

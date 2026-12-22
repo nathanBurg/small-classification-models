@@ -77,21 +77,15 @@ pub(super) fn encode(
     let mut embedded = 0usize;
     if !misses.is_empty() || latency {
         require_ort()?;
-        let dir = model_dir.ok_or_else(|| {
-            CliError::new(
-                "INVALID_INPUT",
-                "pass --model-dir with the local ONNX directory",
-            )
-            .with_hint("Rust evaluate does not download encoder weights")
-        })?;
-        if !dir.is_dir() {
-            return Err(CliError::new(
-                "NOT_FOUND",
-                format!("model directory not found: {}", dir.display()),
-            ));
-        }
-        let spec = resolve_spec(model, &root, &fingerprint, registry)?;
-        let mut encoder = scm_encoders::load_encoder(&spec, dir).map_err(failed)?;
+        let local_dir = model_dir
+            .map(crate::encoders::local_model_dir)
+            .transpose()?;
+        let spec = resolve_spec(model, &root, &fingerprint, registry, local_dir.is_some())?;
+        let dir = match local_dir {
+            Some(dir) => dir,
+            None => crate::encoders::cached_model_dir(&spec)?,
+        };
+        let mut encoder = scm_encoders::load_encoder(&spec, &dir).map_err(failed)?;
         if !misses.is_empty() {
             embedded = write_cache(&root, &spec, &cache, &embed_misses(&mut encoder, &misses)?)?;
             found = cache.get_many(&keys).map_err(store_err)?;
@@ -179,15 +173,10 @@ fn read_items(dataset: &Path) -> Result<Vec<Item>, CliError> {
 
 fn label_at(column: &scm_data::ColumnValues, index: usize) -> Result<String, CliError> {
     match column {
-        scm_data::ColumnValues::Text(values) if !values[index].is_empty() => {
-            Ok(values[index].clone())
-        }
+        scm_data::ColumnValues::Text(values) => Ok(values[index].clone()),
         scm_data::ColumnValues::Float(values) => serde_json::Number::from_f64(values[index])
             .map(|number| number.to_string())
             .ok_or_else(|| super::invalid("item label must be a string or number")),
-        scm_data::ColumnValues::Text(_) => {
-            Err(super::invalid("item label must be a string or number"))
-        }
     }
 }
 
@@ -230,17 +219,18 @@ fn resolve_spec(
     root: &Path,
     fingerprint: &str,
     registry: Option<&Path>,
+    local_weights: bool,
 ) -> Result<EncoderSpec, CliError> {
     let recorded = root.join(fingerprint).join("spec.json");
-    let spec = if recorded.is_file() {
+    // Download URLs and file pins come from the registry.
+    let spec = if local_weights && recorded.is_file() {
         let text = std::fs::read_to_string(&recorded).map_err(|err| {
             super::invalid(format!("could not read {}: {err}", recorded.display()))
         })?;
         serde_json::from_str(&text)
             .map_err(|err| super::invalid(format!("invalid encoder spec: {err}")))?
     } else {
-        let path = crate::embed::registry_path(registry)?;
-        let specs = scm_encoders::load_registry(&path).map_err(crate::embed::core_err)?;
+        let specs = crate::encoders::load_merged(registry)?;
         scm_encoders::lookup_encoder(&specs, &model.manifest.encoders[0].name)
             .map_err(crate::embed::core_err)?
             .clone()

@@ -62,6 +62,64 @@ impl Default for LogregTrainer {
     }
 }
 
+impl LogregTrainer {
+    /// Fit one positive logit per label on the same feature matrix.
+    /// A fold with only one outcome gets a constant logit for that outcome.
+    pub fn fit_multilabel(&self, x: &[f64], width: usize, targets: &[&[bool]], classes: &[String]) -> Result<LinearHead, Error> {
+        crate::feature_fit::check_matrix(x, width)?;
+        let n = x.len() / width;
+        if classes.is_empty()
+            || targets.len() != n
+            || targets.iter().any(|row| row.len() != classes.len())
+            || !self.c.is_finite()
+            || self.c <= 0.0
+        {
+            return Err(invalid("invalid multilabel targets or regularization"));
+        }
+        let mut coef = Vec::new();
+        let mut intercept = Vec::new();
+        let mut peak_bytes = 0;
+        let mut exact = vec![true; n];
+        let mut f1 = 0.;
+        for label in 0..classes.len() {
+            let y: Vec<_> = targets.iter().map(|row| usize::from(row[label])).collect();
+            let (weights, bias, bytes) = if y.iter().all(|&v| v == y[0]) {
+                (vec![0.; width], vec![if y[0] == 0 { ABSENT } else { -ABSENT }], 0)
+            } else {
+                solve(x, &y, n, width, 1, self.c)?
+            };
+            let pred = predict_index(x, n, width, &weights, &bias);
+            let mut hits = 0;
+            for (i, &p) in pred.iter().enumerate() {
+                exact[i] &= p == y[i];
+                hits += p * y[i];
+            }
+            f1 += 2. * hits as f64 / y.iter().chain(&pred).sum::<usize>().max(1) as f64;
+            peak_bytes = peak_bytes.max(bytes);
+            coef.extend(weights);
+            intercept.extend(bias);
+        }
+        Ok(LinearHead {
+            label_thresholds: Some(vec![0.5; classes.len()]),
+            coef,
+            intercept,
+            classes: classes.to_vec(),
+            c: self.c,
+            alpha: 0.,
+            family: "logreg".into(),
+            regression: false,
+            n_train: n,
+            train_accuracy: exact.iter().filter(|&&v| v).count() as f64 / n as f64,
+            train_macro_f1: f1 / classes.len() as f64,
+            val_accuracy: None,
+            val_macro_f1: None,
+            n_val: None,
+            peak_bytes,
+            n_iter: 0,
+        })
+    }
+}
+
 impl Trainer for LogregTrainer {
     type Head = LinearHead;
 
@@ -79,6 +137,7 @@ impl Trainer for LogregTrainer {
         let pred = predict_index(&sample.x, n, d, &coef, &intercept);
         let (val_accuracy, val_macro_f1, n_val) = score_val(sample, d, k, &coef, &intercept)?;
         Ok(LinearHead {
+            label_thresholds: None,
             coef,
             intercept,
             classes: sample.classes.clone(),
@@ -102,6 +161,8 @@ impl Trainer for LogregTrainer {
 /// task stay one row. Any other task is one row per class, with absent classes at
 /// `ABSENT_CLASS_DECISION`. `peak_bytes` is solver scratch, not the caller's matrix.
 pub struct LinearHead {
+    /// Independent sigmoid thresholds in class order for a multilabel head.
+    pub label_thresholds: Option<Vec<f64>>,
     pub coef: Vec<f32>,
     pub intercept: Vec<f32>,
     pub classes: Vec<String>,
@@ -165,8 +226,18 @@ pub fn write_sweep_artifact(
         val.insert("accuracy".into(), accuracy);
         val.insert("macro_f1".into(), f1);
     }
-    let primary = if head.regression { "rmse" } else { "accuracy" };
-    let manifest = manifest(
+    let primary = if let Some(cuts) = &head.label_thresholds {
+        if cuts.len() != head.classes.len() || cuts.len() != head.intercept.len() || cuts.iter().any(|t| !(0.0..=1.0).contains(t)) {
+            return Err(invalid("expected one threshold in [0, 1] per label"));
+        }
+        params.insert("thresholds".into(), serde_json::json!(cuts));
+        "micro_f1"
+    } else if head.regression {
+        "rmse"
+    } else {
+        "accuracy"
+    };
+    let mut manifest = manifest(
         stamp,
         width,
         head.n_train as u32,
@@ -179,6 +250,9 @@ pub fn write_sweep_artifact(
         val,
         primary,
     );
+    if head.label_thresholds.is_some() {
+        manifest.task.task_type = TaskType::Multilabel;
+    }
     let rows = head.intercept.len();
     let coef: Vec<u8> = head.coef.iter().flat_map(|v| v.to_le_bytes()).collect();
     let intercept: Vec<u8> = head.intercept.iter().flat_map(|v| v.to_le_bytes()).collect();
@@ -519,6 +593,7 @@ impl Trainer for LinearSvcTrainer {
         let pred = predict_index(&sample.x, n, d, &coef, &intercept);
         let (val_accuracy, val_macro_f1, n_val) = score_val(sample, d, k, &coef, &intercept)?;
         Ok(LinearHead {
+            label_thresholds: None,
             coef,
             intercept,
             classes: sample.classes.clone(),
@@ -558,6 +633,7 @@ impl LinearSvrTrainer {
         let (n, d) = check_reg(x, y, width)?;
         let (coef, intercept, peak_bytes, n_iter) = epsilon_svr(x, y, n, d, self.c)?;
         Ok(LinearHead {
+            label_thresholds: None,
             coef: coef.iter().map(|value| *value as f32).collect(),
             intercept: vec![intercept as f32],
             classes: Vec::new(),
@@ -593,6 +669,7 @@ fn linear_head(
     peak_bytes: usize,
 ) -> LinearHead {
     LinearHead {
+        label_thresholds: None,
         coef,
         intercept,
         classes,

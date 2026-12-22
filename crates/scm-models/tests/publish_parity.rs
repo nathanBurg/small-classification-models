@@ -11,6 +11,7 @@ use std::{
 
 fn write(dir: &Path, version: &str) -> Result<(), scm_models::Error> {
     let head = LinearHead {
+        label_thresholds: None,
         coef: vec![1.0],
         intercept: vec![0.0],
         classes: vec!["a".into(), "b".into()],

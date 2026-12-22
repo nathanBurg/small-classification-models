@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.3 - 2026-12-22
+### Added
+- Multi-label classification (`--task multilabel`) with pipe-delimited label sets across CSV, JSONL, and Parquet. Each label gets its own one-vs-rest binary logistic head over the shared frozen embeddings, with a per-label decision threshold tuned on validation F1 only. Train, evaluate, predict, and serve report micro F1, macro F1, and subset accuracy; predict and serve return `{"labels": [...], "probabilities": {...}}`.
+- Prebuilt release binaries for Linux (x86_64 and arm64, glibc) and macOS (arm64), published with `SHA256SUMS` on GitHub Releases. The one-line installer (`curl -fsSL https://raw.githubusercontent.com/nathanBurg/small-classification-models/main/scripts/install.sh | sh`) picks the matching archive from the latest release and verifies its SHA-256 before installing.
+- A multi-arch Docker image for Linux amd64 and arm64, published to `ghcr.io/nathanburg/small-classification-models` on public release tags.
+
+### Changed
+- Standalone binaries now ship with the built-in encoder registry embedded, share the verified encoder cache across `encoders pull`, `embed`, `evaluate`, and raw-text `predict` without `--registry` or `--model-dir`, and add `scm encoders show <name>`.
+- `scm encoders pull` now pings each encoder repo's `config.json` so Hugging Face download counts work.
+- Release archives continue to include the license files alongside the `scm` binary.
+
 ## 0.3.2 - 2026-12-21
 ### Added
 - Hugging Face `hf:` encoders with external ONNX weight files (`*.onnx_data` / `*.onnx_data_*`) are now supported: the weights are pinned and staged alongside the graph, and cached same-commit entries missing those pins are upgraded on the next add or embed.

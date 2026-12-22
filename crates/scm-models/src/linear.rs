@@ -40,9 +40,36 @@ pub fn predict(
     }
     if task == "regression" {
         return Ok(PredictionBatch {
+            label_sets: Vec::new(),
             labels: Vec::new(),
             scores,
             probabilities: None,
+        });
+    }
+    if task == "multilabel" {
+        let names = classes(params)?;
+        if names.len() != rows {
+            return Err(shape("one coefficient row required per label"));
+        }
+        let cuts = thresholds(params, rows)?;
+        let probabilities = independent_probabilities(&scores)?;
+        let label_sets = probabilities
+            .iter()
+            .map(|row| {
+                names
+                    .iter()
+                    .zip(row)
+                    .zip(&cuts)
+                    .filter(|((_, p), cut)| p >= cut)
+                    .map(|((name, _), _)| name.clone())
+                    .collect()
+            })
+            .collect();
+        return Ok(PredictionBatch {
+            labels: Vec::new(),
+            label_sets,
+            scores,
+            probabilities: Some(probabilities),
         });
     }
     if task != "classification" {
@@ -57,10 +84,28 @@ pub fn predict(
     // Ridge and linear SVC margins use the same sigmoid or softmax as logreg.
     let probabilities = matches!(family, "logreg" | "ridge" | "linear_svc").then(|| probs(&scores, binary));
     Ok(PredictionBatch {
+        label_sets: Vec::new(),
         labels,
         scores,
         probabilities,
     })
+}
+
+/// Independent sigmoid probabilities shared by validation and inference.
+pub fn independent_probabilities(scores: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, Error> {
+    if scores.iter().flatten().any(|s| !s.is_finite()) {
+        return Err(invalid("non-finite multilabel score"));
+    }
+    Ok(scores.iter().map(|row| row.iter().copied().map(logistic).collect()).collect())
+}
+
+pub(crate) fn thresholds(params: &HashMap<String, Value>, width: usize) -> Result<Vec<f64>, Error> {
+    params
+        .get("thresholds")
+        .and_then(Value::as_array)
+        .filter(|cuts| cuts.len() == width)
+        .and_then(|cuts| cuts.iter().map(|v| v.as_f64().filter(|t| (0.0..=1.0).contains(t))).collect())
+        .ok_or_else(|| invalid("expected one threshold in [0, 1] per label"))
 }
 
 pub(crate) fn classes(params: &HashMap<String, Value>) -> Result<Vec<String>, Error> {

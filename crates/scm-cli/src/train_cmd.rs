@@ -256,10 +256,10 @@ impl Train {
 
 fn task(name: &str) -> Result<&str, CliError> {
     let hint = match name {
-        "auto" | "classification" | "regression" | "similarity" | "quality-scoring" => {
+        "auto" | "classification" | "multilabel" | "regression" | "similarity"
+        | "quality-scoring" => {
             return Ok(name);
         }
-        "multilabel" => "scm train has no multilabel task",
         "anomaly" | "anomaly-detection" => {
             "anomaly import is not implemented, so train cannot embed it"
         }
@@ -268,7 +268,7 @@ fn task(name: &str) -> Result<&str, CliError> {
         "relevance" | "relevance-scoring" => {
             "relevance scoring needs query ids, which train does not feed"
         }
-        _ => "Pass auto, classification, regression, similarity, or quality-scoring",
+        _ => "Pass auto, classification, multilabel, regression, similarity, or quality-scoring",
     };
     Err(invalid(format!("unknown task '{name}'")).with_hint(hint))
 }

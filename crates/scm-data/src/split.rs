@@ -17,6 +17,51 @@ use std::sync::Arc;
 mod read;
 pub use read::{RecordedCv, read_cv};
 
+/// Respect explicit train/val/test roles and never silently discard a saved holdout.
+pub fn multilabel_cv<'a>(dir: &Path, name: Option<&'a str>) -> Result<Option<(&'a str, RecordedCv)>, CliError> {
+    let name = name.or_else(|| dir.join("splits/splits.json").is_file().then_some("cv"));
+    let table = dataset::read_items_table(dir)?;
+    let mut test = Vec::new();
+    if let Some(roles) = table.text_column("split") {
+        let spec = dataset::read_spec(dir)?;
+        let excluded = dataset::read_excluded(dir)?.into_iter().collect();
+        let (rows, version) = versioned_rows(&spec, &table, &excluded)?;
+        let (mut train, mut val) = (Vec::new(), Vec::new());
+        for (index, row) in rows.into_iter().enumerate() {
+            match roles[row].as_str() {
+                "train" => train.push(index),
+                "val" => val.push(index),
+                "test" => test.push(index),
+                _ => return Err(invalid("unknown split role")),
+            }
+        }
+        if !val.is_empty() {
+            if name.is_some() {
+                return Err(invalid("explicit validation rows cannot be combined with CV splits"));
+            }
+            return Ok(Some((
+                "items.split",
+                RecordedCv {
+                    dataset_name: spec.name,
+                    version,
+                    strategy: SplitStrategy::Random,
+                    folds: vec![(train.clone(), val)],
+                    holdout_train: Some(train),
+                    holdout_test: Some(test),
+                },
+            )));
+        }
+    }
+    let recorded = name.map(|name| read_cv(dir, name).map(|cv| (name, cv))).transpose()?;
+    if !test.is_empty() {
+        let reserved: HashSet<_> = recorded.as_ref().and_then(|(_, cv)| cv.holdout_test.as_ref()).into_iter().flatten().collect();
+        if test.iter().any(|row| !reserved.contains(row)) {
+            return Err(invalid("create CV folds with scm dataset split to reserve all test rows"));
+        }
+    }
+    Ok(recorded)
+}
+
 /// A cross-validation partition or a standalone holdout.
 pub enum Partition<'a> {
     Folds { strategy: SplitStrategy, k: u32 },

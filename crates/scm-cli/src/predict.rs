@@ -388,6 +388,20 @@ pub(crate) fn rows(
 ) -> Result<Vec<Value>, CliError> {
     let probs = class_probs(model, batch);
     match model.manifest.task.task_type {
+        TaskType::Multilabel => {
+            let probs = probs.ok_or_else(|| invalid("missing multilabel probabilities"))?;
+            if inputs.len() != batch.label_sets.len()
+                || inputs.len() != probs.len()
+                || hashes.is_some_and(|h| h.len() != inputs.len())
+            {
+                return Err(invalid("multilabel row counts differ"));
+            }
+            Ok(batch.label_sets.iter().zip(probs).enumerate().map(|(i, (labels, probabilities))| {
+                let mut row = json!({"input": inputs[i], "labels": labels, "probabilities": probabilities});
+                stamp(&mut row, i, hashes);
+                row
+            }).collect())
+        }
         TaskType::Classification => {
             if batch.labels.len() != batch.scores.len()
                 || inputs.len() != batch.labels.len()

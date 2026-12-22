@@ -15,16 +15,13 @@ ONNX Runtime; Windows and `--no-default-features` builds are stubs.
 
 ```bash
 cargo build --locked -p scm-cli
-scm embed ./dataset --model-dir ./local-model --registry contracts/encoders.json
+scm embed ./dataset --encoder minilm-l6
 ```
 
-The default text encoder is `minilm-l6`. The model directory must contain
-`{name}.onnx` and `tokenizer.json`, such as `minilm-l6.onnx` and
-`tokenizer.json` for the default. The command uses the local files and
-writes embeddings to the embedding cache.
-
-Supply the registry with `--registry`, or let the CLI use
-`SCM_ENCODERS_JSON` and then `contracts/encoders.json` as the fallback.
+The default text encoder is `minilm-l6`. The standalone binary includes the
+encoder registry. Embed verifies the local encoder cache and fetches missing
+or mismatched pinned files. Use `--model-dir ./local-model` for an existing
+ONNX model and tokenizer, and `--registry` to select a registry explicitly.
 `--device auto` runs on CPU, as does `--device cpu`. Non-CPU devices
 and audio encoders return `NOT_IMPLEMENTED`.
 
@@ -52,16 +49,14 @@ the files atomically. Python is unnecessary.
 
 Set `SCM_ENCODER_SRC` to a directory containing the expected filenames to
 copy files locally without contacting the Hugging Face Hub. For example,
-use a directory that already contains the pinned MiniLM tokenizer.
+use a directory that already contains the pinned MiniLM files.
 
 ```bash
 SCM_ENCODER_SRC=./local-files scm encoders pull minilm-l6 --out ./local-model
 ```
 
-The current MiniLM entry pulls only `tokenizer.json`. Supply the ONNX
-model separately before running `scm embed`. Some DINOv2 entries pin ONNX artifacts
-published on the Hugging Face Hub under nathanb1 by revision, size, and SHA-256. Pull uses files
-from the supplied registry and does not publish a model catalog.
+The MiniLM entry pins both `model.onnx` and `tokenizer.json`.
+Use `scm encoders show NAME` to see the repository, revision, and file pins.
 
 ## Image embeddings in Rust
 

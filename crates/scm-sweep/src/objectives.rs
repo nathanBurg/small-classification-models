@@ -31,6 +31,9 @@ fn presets<'a>(name: &str, primary: &'a str) -> Option<Vec<&'a str>> {
     // Rust sweep uses one fixed embedding table for all trials.
     Some(match name {
         "accuracy" => vec![primary],
+        "micro_f1" if primary == "micro_f1" => vec!["micro_f1"],
+        "macro_f1" if primary == "micro_f1" => vec!["macro_f1"],
+        "subset_accuracy" if primary == "micro_f1" => vec!["subset_accuracy"],
         "latency" => vec!["head_ms_p50"],
         "size" => vec!["head_bytes"],
         "resources" => vec!["peak_rss_mb"],
@@ -112,7 +115,9 @@ pub(crate) fn resolve(spec: &ObjectiveSpec, primary: &str) -> Result<Vec<(String
 pub(crate) fn probe(trial: &mut TrialResult, head: &Head, data: &Dataset, row: usize, features: Option<&scm_models::Pipeline>, task: Task) -> Result<()> {
     let (sample, width) = transform_rows(data, &[row], features)?;
     let predict = || -> Result<()> {
-        if task == Task::Classification {
+        if task == Task::Multilabel {
+            std::hint::black_box(crate::multilabel::probabilities(head, &sample, width)?);
+        } else if task == Task::Classification {
             std::hint::black_box(predict_head(head, &sample, 1, width)?);
         } else {
             std::hint::black_box(predict_continuous(head, &sample, 1, width)?);

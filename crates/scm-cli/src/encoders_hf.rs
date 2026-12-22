@@ -202,7 +202,7 @@ pub(crate) fn predict_encoder(
     }
     if let Some(stage) = pending {
         register(stage, &user_registry_path(None), &spec)?;
-    } else if hf.is_some() {
+    } else if spec.onnx.is_some() || hf.is_some() {
         ensure_files(&spec, &encoder_dest(&spec.name, None))?;
     }
     Ok(spec)
@@ -217,8 +217,7 @@ pub(crate) fn resolve_embed_encoder(encoder: &str, registry: Option<&Path>, mode
             register(stage, &user_registry_path(None), &resolved.spec)?;
         }
         let dir = match model_dir {
-            Some(dir) if dir.is_dir() => dir.to_path_buf(),
-            Some(dir) => return Err(CliError::new("NOT_FOUND", format!("model directory not found: {}", dir.display()))),
+            Some(dir) => super::local_model_dir(dir)?,
             None => {
                 let dest = encoder_dest(&resolved.spec.name, None);
                 if cached { ensure_files(&resolved.spec, &dest)?; }
@@ -230,16 +229,37 @@ pub(crate) fn resolve_embed_encoder(encoder: &str, registry: Option<&Path>, mode
     Ok((scm_encoders::lookup_encoder(&load_merged(registry)?, encoder).map_err(crate::embed::core_err)?.clone(), None))
 }
 
-#[rustfmt::skip]
-pub(crate) fn load_merged(registry: Option<&Path>) -> Result<Vec<scm_core::EncoderSpec>, CliError> {
-    let path = crate::embed::registry_path(registry)?;
-    let mut specs = scm_encoders::load_registry(&path).map_err(crate::embed::core_err)?;
-    let explicit = registry.is_some() || std::env::var("SCM_ENCODERS_JSON").ok().is_some_and(|value| !value.is_empty());
-    if !explicit {
-        let user = user_registry_path(None);
-        if user.is_file() {
-            for spec in scm_encoders::load_registry(&user).map_err(crate::embed::core_err)? {
-                if !specs.iter().any(|have| have.name == spec.name) { specs.push(spec); }
+pub(crate) fn load_merged(registry: Option<&Path>) -> Result<Vec<EncoderSpec>, CliError> {
+    let env = std::env::var("SCM_ENCODERS_JSON")
+        .ok()
+        .filter(|s| !s.is_empty());
+    if let Some(path) = registry.or_else(|| env.as_deref().map(Path::new)) {
+        if !path.is_file() {
+            return Err(CliError::new(
+                "NOT_FOUND",
+                format!("encoder registry not found: {}", path.display()),
+            ));
+        }
+        return scm_encoders::load_registry(path).map_err(crate::embed::core_err);
+    }
+
+    let cwd = std::env::current_dir().map_err(|err| CliError::new("INTERNAL", err.to_string()))?;
+    let local = cwd
+        .ancestors()
+        .flat_map(|dir| {
+            ["contracts/encoders.json", "encoders/registry.json"].map(|name| dir.join(name))
+        })
+        .find(|path| path.is_file());
+    let mut specs = match local {
+        Some(path) => scm_encoders::load_registry(&path),
+        None => scm_encoders::builtin_registry(),
+    }
+    .map_err(crate::embed::core_err)?;
+    let user = user_registry_path(None);
+    if user.is_file() {
+        for spec in scm_encoders::load_registry(&user).map_err(crate::embed::core_err)? {
+            if !specs.iter().any(|have| have.name == spec.name) {
+                specs.push(spec);
             }
         }
     }
@@ -301,7 +321,7 @@ fn stage_downloads(dest: &Path, files: &[&str]) -> Result<scm_sweep::Staged, Cli
     scm_sweep::Staged::new(dest, false, files)
 }
 
-fn ensure_files(spec: &scm_core::EncoderSpec, dest: &Path) -> Result<(), CliError> {
+pub(super) fn ensure_files(spec: &scm_core::EncoderSpec, dest: &Path) -> Result<(), CliError> {
     let files = scm_encoders::files_for(spec).map_err(crate::embed::core_err)?;
     let missing: Vec<_> = files
         .into_iter()

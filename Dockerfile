@@ -2,10 +2,10 @@
 # Match the channel in rust-toolchain.toml.
 FROM rust:1.85-slim-bookworm AS builder
 
-# The ort-sys build script downloads ONNX Runtime with native-tls on Linux.
+# ort-sys downloads ONNX Runtime with native-tls. Linking needs libstdc++.
 # hadolint ignore=DL3008
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libssl-dev pkg-config \
+    && apt-get install -y --no-install-recommends g++ libssl-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -37,5 +37,6 @@ COPY LICENSE /usr/share/licenses/scm/LICENSE
 COPY licenses/ /usr/share/licenses/scm/licenses/
 # Supply the model as a read-only mount at /model.
 USER 10001:10001
+RUN ["scm", "--version"]
 EXPOSE 8000
 ENTRYPOINT ["scm", "serve", "/model", "--host", "0.0.0.0", "--allow-remote", "--port", "8000"]

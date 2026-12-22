@@ -251,6 +251,8 @@ fn evaluate_text_matches_cached_embeddings_with_and_without_latency() {
             &data_s,
             "--cache",
             empty.to_str().unwrap(),
+            "--registry",
+            &registry_s,
         ],
     );
     assert_eq!(code, 5, "{stdout}");

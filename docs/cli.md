@@ -12,8 +12,8 @@ The historical benchmark commands below come from an earlier Python implementati
 The Rust binary has no benchmark subcommand.
 
 Tabular passthrough supports CSV and Parquet. Standalone `scm embed`
-provides CPU text and DINOv2 image embedding with ONNX Runtime, using a local
-`--model-dir` and encoder metadata from the default or a selected registry.
+provides CPU text and DINOv2 image embedding with ONNX Runtime. The binary
+includes the built-in encoder registry and can fetch pinned weights on first use.
 Raw image training and sweeps, general raw-text training with MiniLM or E5,
 audio/CLAP, and fusion encoding are planned. Raw image and audio prediction
 without cached or supplied embeddings returns `NOT_IMPLEMENTED`.
@@ -48,6 +48,7 @@ jobs status JOB_ID          Show job status
 jobs cancel JOB_ID          Cancel a job
 doctor                      Check local configuration
 encoders list               List registry entries
+encoders show NAME          Show one encoder and its file pins
 encoders pull NAME          Fetch encoder files
 encoders add SPEC           Resolve an hf: encoder into the user registry
 cache stats                 Show cache statistics
@@ -68,7 +69,8 @@ scm --json predict --model DIR INPUT.csv INPUT.parquet
 Use `--model DIR` with an artifact directory, a run containing `model/` or
 `model-stub/`, or its `sweep/` directory. Rust reads CSV and flat Parquet for
 a fitted `tabular-passthrough` encoder.
-Prediction output is always JSON. Classification rows contain `input`, `label`,
+Prediction output is always JSON. [Multilabel](#multi-label-classification)
+rows contain `input`, `labels` (possibly `[]`), and a `probabilities` object keyed by label. Classification rows contain `input`, `label`,
 and `probabilities` when the model supplies them. For classification with
 embedding matrices or cache entries, each row also includes a `scores` array.
 Pass `--output FILE` to also write the output to a new file. Pass
@@ -82,7 +84,8 @@ A model without the field, or one whose target was not met, keeps today's labels
 For a single-encoder text model, pass strings directly with
 `scm predict --model DIR "first text" "second text"`. Each string produces one
 row. See [Hub models](hub.md) for automatic encoder downloads. For a built-in
-text encoder, first run `scm encoders pull NAME` to install its weights.
+text encoder, predict fetches missing or mismatched pinned files into the same
+local encoder cache as `scm encoders pull NAME`.
 
 ## Rust `scm predict --cache`
 
@@ -170,8 +173,11 @@ Pending text rows are sorted by token length before batching, then each
 cache key is written with its own vector in dataset order.
 JSON `data` may include `items_per_second` (dataset rows divided by the
 embed pass). Existing fields are unchanged.
-`--registry` selects encoder metadata and defaults to `SCM_ENCODERS_JSON`
-or `contracts/encoders.json`.
+For a built-in encoder, `scm embed ./images --encoder dinov2-small` needs
+neither `--registry` nor `--model-dir`. It verifies the pinned files in
+`~/.cache/scm/encoders/dinov2-small` (or `$SCM_ENCODERS_DIR/dinov2-small`)
+and downloads missing or mismatched files. Use `--model-dir DIR` to load local
+weights directly, or prefetch the default cache with `scm encoders pull dinov2-small`.
 `--encoder hf:<repo_id>` or `--encoder hf:<repo_id>@<revision>` resolves a
 sentence-transformers text encoder or an image encoder on first use and
 writes the pinned entry to `$SCM_HOME/encoders.json`. With an `hf:` reference,
@@ -184,12 +190,11 @@ scm embed ./images --encoder hf:<owner>/<vision-repo>
 
 Exit 6: no `ort` feature, a non-CPU device, an unsupported encoder, text pairs,
 or a dataset whose modalities do not match the encoder. Exit 4: missing dataset, model directory, or registry.
-Exit 5: bad `items.parquet`, bad `content_sha256`, an invalid Hub export,
-or a missing required `--model-dir`. Exit 7
+Exit 5: bad `items.parquet`, bad `content_sha256`, or an invalid Hub export. Exit 7
 (`TRAIN_FAILED`): encoder load, a batch, cache I/O, or `spec.json`.
 
 `items.parquet` has `item_id`, `content_sha256` (SHA-256 of UTF-8 NFC), the
-text column, and `label`. `--model-dir` is `{name}.onnx` plus `tokenizer.json`.
+text column, and `label`. A local text model directory contains the ONNX model and `tokenizer.json`.
 For images, use paths relative to `source.uri` and hash the raw file bytes.
 `--cache` matches `scm predict --cache`. Stdout `data` uses absolute `dataset_dir` and
 `cache_root`, plus `modality` (`text` or `image`), `task` from `dataset.json`, and
@@ -198,7 +203,7 @@ For images, use paths relative to `source.uri` and hash the raw file bytes.
 ## Rust `scm dataset`
 
 ```text
-scm dataset import SRC [--out DIR] [--task auto|classification|regression|similarity|quality-scoring] [--json]
+scm dataset import SRC [--out DIR] [--task auto|classification|multilabel|regression|similarity|quality-scoring] [--json]
 scm dataset inspect DIR [--json]
 scm dataset split DIR [--strategy kfold|stratified|group|stratified_group|holdout]
                       [--folds N] [--seed N] [--test-fraction FRACTION] [--json]
@@ -281,12 +286,19 @@ with the hint `Re-run scm dataset import`.
 
 ```text
 scm encoders list [--modality MODALITY] [--json] [--registry FILE]
+scm encoders show NAME [--json] [--registry FILE]
 ```
 
-Same fields and exit codes as Python `scm encoders list`. Human output is
+For `list`, human output is
 `name`, `modality`, `dim`. An unknown modality is exit 5 (`INVALID_INPUT`).
-`--registry` is Rust-only (`SCM_ENCODERS_JSON` or `contracts/encoders.json`
-otherwise). The command does not need the `ort` feature.
+`show` prints the full registry entry, including ONNX file pins when available.
+
+Registry lookup uses `--registry FILE` first, then a nonempty `SCM_ENCODERS_JSON`.
+A missing explicit file is an error. With neither override, SCM searches the current
+directory and its ancestors for `contracts/encoders.json` or `encoders/registry.json`,
+then falls back to the built-in copy. It also includes entries from
+`$SCM_HOME/encoders.json` whose names are absent from the default registry.
+Listing and showing encoders work without the `ort` feature.
 
 ## Rust `scm encoders pull`
 
@@ -479,16 +491,65 @@ of precomputed features in `data.csv`, see [sweep](#rust-scm-sweep).
 
 Train shares the `app_baseline` preset with sweep. Defaults are 5 folds,
 seed 42, batch size 16, device `auto`, and task `auto`. The task parser
-accepts `auto`, `classification`, `regression`, `similarity`, and
+accepts `auto`, `classification`, `multilabel`, `regression`, `similarity`, and
 `quality-scoring`. Similarity reaches the unimplemented text-pair
 encoding path. Anomaly detection is rejected during task validation.
 Help lists `--stub-encoder`, which tabular training rejects.
+
+### Multi-label classification
+
+Use `--task multilabel` explicitly. CSV, JSONL and Parquet imports take a
+string in `label` (or the mapped label column). Separate labels with `|`.
+An empty or blank string means no active labels. Nulls, control characters
+and empty components such as `a||b` are invalid. SCM trims each name,
+normalizes to Unicode NFC, removes duplicates and stores sorted names.
+
+```csv
+x,y,label
+-2,-2,
+-2,2,b
+2,-2,a
+2,2,a|b
+```
+
+```sh
+scm train train.csv --task multilabel --folds 2 --out run
+scm predict --model run/model test.csv
+scm evaluate run test.csv --json
+```
+
+Use finite numeric features for raw tabular training. SCM fits standardization
+on each training fold. For frozen vectors, use `scm sweep` with a target-last
+`data.csv`, or import a dataset and pass `--embeddings` in non-excluded item
+order. Keep test data separate. Mapped imports with `--split-column` can
+instead supply explicit `train`, `val` and optional `test` roles. In that case
+sweep fits and refits only on `train` and selects thresholds on `val`.
+For train/test roles without `val`, first run `scm dataset split DIR --strategy kfold`.
+Sweep honors recorded CV and excludes test rows from fitting and selection.
+
+Each trial fits one binary logistic head per training label over the same
+features, with a shared `C` of 1, 0.1 or 10. A single-outcome fold predicts
+that outcome constantly. At least one training label is required. Validation
+and evaluation labels must belong to the training vocabulary. Each threshold
+maximizes its label's F1 over positive validation probabilities, pooling
+out-of-fold predictions for CV. Ties favor the larger cut. The fallback is
+0.5 when no positive F1 is attainable. CV refits use the full training pool.
+`--threshold-target` remains binary-only.
+
+Trials store `label_thresholds` and mean fold metrics. In the winning manifest,
+`task.classes` orders the linear coefficient rows, intercepts and
+`head.params.thresholds`. Each label is active when its independent sigmoid
+probability meets or exceeds its threshold. `metrics.val` includes
+`micro_f1` (default ranking), `macro_f1`, `subset_accuracy` (exact set match),
+and `precision/NAME`, `recall/NAME` and `f1/NAME`. Undefined ratios count as zero.
+`evaluate --json` uses the saved cuts and reports aggregate `metrics`,
+`per_label` scores with support, and the same `rows` format as prediction.
 
 ## Rust `scm sweep`
 
 ```text
 scm sweep DATASET_DIR [--preset NAME] [--out DIR] [--folds N] [--detach]
-    [--task auto|classification|regression|quality-scoring|anomaly-detection|
+    [--task auto|classification|multilabel|regression|quality-scoring|anomaly-detection|
             similarity] [--seed N] [--batch-size N]
     [--device NAME] [--modality tabular|text|image|audio|fusion] [--time-budget DUR]
     [--max-trials N] [--max-minutes N] [--max-threads N] [--max-memory SIZE]
@@ -624,11 +685,9 @@ encoder modality is text. Evaluate encodes each item with that encoder and
 the embedding cache `scm embed` uses, keyed by the manifest encoder
 fingerprint. `--cache` sets the cache root; omitted, or passed with no
 directory, it uses `SCM_CACHE_DIR` or `~/.cache/scm/embeddings`. Rows already
-in that cache are not encoded again. A cache miss, and `--latency`, need
-`--model-dir`: the local ONNX directory (`{encoder}.onnx` and
-`tokenizer.json`), the same flag as `scm embed`. The encoder spec comes from
-`spec.json` in that cache, or from `--registry`, `SCM_ENCODERS_JSON`, or
-`contracts/encoders.json`. Metrics match scoring those cached embeddings
+in that cache are skipped. For cache misses and `--latency`, evaluate uses the
+registry and verified encoder cache described under `scm embed`. With an explicit
+`--model-dir`, it loads local weights and prefers the cached `spec.json` when present. Metrics match scoring those cached embeddings
 from `data.csv`. Raw image scoring is not implemented yet (exit 6,
 `NOT_IMPLEMENTED`, `raw image scoring is not implemented yet`). Audio
 encoders are not implemented (exit 6, `audio encoders are not implemented`).
@@ -660,8 +719,7 @@ for classification.
 Rust-only `--latency` reports `threads` (`--max-threads` or 1), `hardware_profile` (`local`), and
 `encoder_ms_p50`, `encoder_ms_p95`, `head_ms_p50`, `head_ms_p95` (batch size 1, 20 warm-ups, 200 measurements).
 On raw tabular data it times the fitted tabular encoder and the head. On an
-imported text dataset it times one item's text encoder and the head, and
-requires `--model-dir`. An embeddings `data.csv` rejects `--latency` with
+imported text dataset it times one item's text encoder and the head. An embeddings `data.csv` rejects `--latency` with
 exit 5.
 
 ## Rust `scm export`
@@ -728,12 +786,13 @@ receive 503.
 | Route | Request and response |
 | --- | --- |
 | `GET /health` | `{"status":"ok"}` |
-| `GET /model/info` | `model_dir`, `task`, `input_modality`, `encoders` (names), `head_family`, `schema_version`, and `labels` for classification |
+| `GET /model/info` | `model_dir`, `task`, `input_modality`, `encoders` (names), `head_family`, `schema_version`, and `labels` for classification and multilabel |
 | `POST /predict` | Send `{"row":{"column":"value"}}` for a fitted tabular model or `{"embedding":[0.1,0.2]}` for a single-encoder model. Returns `{"model_dir":"...","prediction":{...}}`. |
 | `POST /predict/batch` | Send `{"rows":[{"column":"value"}]}` for a fitted tabular model or `{"embeddings":[[0.1,0.2]]}` for a single-encoder model. Returns `{"model_dir": "...", "predictions": [...]}`. |
 
 Send exactly one input key. Arrays must be non-empty. Tabular cells accept strings,
-numbers, booleans, and null (an empty CSV cell). Prediction rows mirror Python
+numbers, booleans, and null (an empty CSV cell). Multilabel rows use `labels` and
+`probabilities`. Classification rows mirror Python
 `scm predict --json` (`input`, `label`, optional `probabilities`). Single-input IDs are
 `row:0` and `embedding:0`. Batch IDs start at `rows:0` or `embeddings:0`.
 
@@ -752,9 +811,10 @@ numbers, booleans, and null (an empty CSV cell). Prediction rows mirror Python
 
 Errors use `{"error":{"code":"CODE","message":"MSG"}}`.
 
-### Container (local only)
+### Container
 
-Build the image from the repository root and mount a model directory read-only.
+Use the [published image](install.md#container-image) or build from the
+repository root and mount a model directory read-only.
 
 ```bash
 docker build -t scm-serve .
@@ -763,7 +823,7 @@ docker run --rm -p 127.0.0.1:8000:8000 -v "$PWD/model:/model:ro" scm-serve
 
 Inside the container, the server binds to `0.0.0.0:8000` with `--allow-remote`.
 Publish the port on `127.0.0.1` on the host because the server has no authentication
-or TLS. The Origin check still applies. This project publishes no container image.
+or TLS. The Origin check still applies.
 `scripts/docker_context_check.sh` (run by `scripts/ci.sh`, no Docker needed) checks that `.dockerignore`
 keeps every build input and that the builder-stage `COPY` lines cover them; `--build` assembles only those
 `COPY` sources and runs the release build there.
@@ -910,7 +970,7 @@ rank	trial_id	score	primary	family
 ```
 
 `primary` is the raw value of the task primary metric. For `scm train`
-that metric follows `--task`: classification `accuracy`, regression and
+that metric follows `--task` with classification `accuracy`, multilabel `micro_f1`, regression and
 quality-scoring `rmse`, similarity `spearman`. `score` is not that metric. Each objective
 axis is min-max normalized over the ok trials that have a finite value
 on every axis, then combined as the sum of `weight * normalized`. A

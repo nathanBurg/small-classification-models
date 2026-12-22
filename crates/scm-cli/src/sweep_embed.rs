@@ -238,7 +238,15 @@ fn cached_table(
         (x, width) = pair_features(left, right, width)?;
     }
     let (labels, queries) = targets(rows);
-    let encoder = encoder_name(&root.join(&fingerprint));
+    let mut encoder = encoder_name(&root.join(&fingerprint));
+    // A cache supplies vectors only, without a raw tabular transform.
+    if encoder == "tabular-passthrough"
+        && task
+            .as_ref()
+            .is_some_and(|t| t.task_type == TaskType::Multilabel)
+    {
+        encoder = "precomputed".into();
+    }
     Ok(FeatureTable {
         x,
         width,
@@ -290,11 +298,10 @@ fn items(dir: &Path, task: Option<&TaskSpec>, paired: bool) -> Result<Vec<Item>,
             )));
         }
         let label = match labels {
-            ColumnValues::Text(values) if !values[index].is_empty() => Some(values[index].clone()),
+            ColumnValues::Text(values) => Some(values[index].clone()),
             ColumnValues::Float(values) => {
                 serde_json::Number::from_f64(values[index]).map(|number| number.to_string())
             }
-            ColumnValues::Text(_) => None,
         }
         .ok_or_else(|| invalid("item label must be a string or number"))?;
         let sides = if paired {

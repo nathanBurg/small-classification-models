@@ -205,7 +205,10 @@ fn run_pipeline(
     } else {
         return Err(err("NOT_IMPLEMENTED", "Rust scm sweep reads a tabular data.csv, not a raw modality").with_hint("Run scm embed first"));
     };
-    let (task, names, targets) = resolve_task(asked, &table, source)?;
+    let folds = cv.as_mut().map(|cv| std::mem::take(&mut cv.folds));
+    let refit_rows = cv.as_ref().and_then(|cv| cv.refit_rows.as_deref());
+    let holdout_test = cv.as_ref().and_then(|cv| cv.holdout_test.as_deref());
+    let (task, names, targets) = resolve_task(asked, &table, source, refit_rows, holdout_test)?;
     let threshold_target = match args.threshold_target {
         Some(text) => Some(crate::threshold::parse(text).map_err(|message| err("INVALID_INPUT", message))?),
         None => None,
@@ -238,7 +241,13 @@ fn run_pipeline(
         .map(serde_json::from_str)
         .transpose()
         .map_err(|error| err("INVALID_INPUT", format!("invalid --feature-ops: {error}")))?
-        .unwrap_or_else(|| preset.feature_ops(&modality));
+        .unwrap_or_else(|| {
+            if task == Task::Multilabel && command == "train" {
+                crate::multilabel::train_ops()
+            } else {
+                preset.feature_ops(&modality)
+            }
+        });
     if ops.iter().any(|op| op.op == "pair_abs_diff_product_cosine") {
         return Err(err("INVALID_INPUT", "feature op 'pair_abs_diff_product_cosine' is reserved"));
     }
@@ -247,6 +256,10 @@ fn run_pipeline(
         x: table.x,
         width: table.width,
         labels: match task {
+            Task::Multilabel => Labels::Multilabel {
+                y: targets.indicators,
+                names: names.clone(),
+            },
             Task::Classification => Labels::Class {
                 y: targets.class_index,
                 names: names.clone(),
@@ -258,9 +271,6 @@ fn run_pipeline(
             _ => Labels::Value(targets.values),
         },
     };
-    let folds = cv.as_mut().map(|cv| std::mem::take(&mut cv.folds));
-    let refit_rows = cv.as_ref().and_then(|cv| cv.refit_rows.as_deref());
-    let holdout_test = cv.as_ref().and_then(|cv| cv.holdout_test.as_deref());
     let n_splits = folds.as_ref().map_or(args.folds as usize, Vec::len);
     let mut sweeper = Sweeper::new(SweepConfig {
         task,
@@ -466,6 +476,9 @@ fn run_pipeline(
     let (encoder_ref, files) = encoder_ref.map_or((None, Vec::new()), |(fitted, files)| (Some(fitted), files));
     let decision_threshold = summary.decision_threshold.clone();
     let patch = |manifest: &mut scm_core::ModelManifest| {
+        if task == Task::Multilabel {
+            manifest.metrics.val = trials.iter().find(|trial| trial.trial_id == best).and_then(|trial| trial.cv_metrics.clone()).unwrap_or_default();
+        }
         patch_manifest(manifest, &encoder, &modality, &best, encoder_ref);
         manifest.head.decision_threshold.clone_from(&decision_threshold);
     };
@@ -568,7 +581,9 @@ struct Table {
     task: Option<scm_core::TaskSpec>,
 }
 
+#[derive(Default)]
 struct Targets {
+    indicators: Vec<Vec<bool>>,
     class_index: Vec<usize>,
     values: Vec<f64>,
 }
@@ -607,7 +622,7 @@ fn read_table(path: &Path) -> Result<Table, CliError> {
     })
 }
 
-fn resolve_task(asked: &str, table: &Table, source: &Path) -> Result<(Task, Vec<String>, Targets), CliError> {
+fn resolve_task(asked: &str, table: &Table, source: &Path, refit: Option<&[usize]>, test: Option<&[usize]>) -> Result<(Task, Vec<String>, Targets), CliError> {
     let labels = &table.labels;
     let numbers: Vec<Option<f64>> = labels.iter().map(|label| parse_f64(label).ok()).collect();
     let all_finite = numbers.iter().all(Option::is_some);
@@ -623,6 +638,22 @@ fn resolve_task(asked: &str, table: &Table, source: &Path) -> Result<(Task, Vec<
     } else {
         Task::Classification
     };
+    if task == Task::Multilabel {
+        // The import vocabulary may include excluded and test-only labels.
+        let test: std::collections::HashSet<_> = test.unwrap_or_default().iter().copied().collect();
+        let sets = labels
+            .iter()
+            .enumerate()
+            .map(|(i, text)| if test.contains(&i) { Ok(Vec::new()) } else { scm_data::dataset::multilabel(text) })
+            .collect::<Result<Vec<_>, _>>()?;
+        let names: std::collections::BTreeSet<_> = match refit {
+            Some(rows) => rows.iter().filter_map(|&i| sets.get(i)).flatten().cloned().collect(),
+            None => sets.iter().flatten().cloned().collect(),
+        };
+        let names: Vec<_> = names.into_iter().collect();
+        let indicators = sets.iter().map(|set| scm_data::dataset::label_indicators(&names, set)).collect::<Result<_, _>>()?;
+        return Ok((task, names, Targets { indicators, ..Default::default() }));
+    }
     if task == Task::Segmentation {
         return Err(err("NOT_IMPLEMENTED", "segmentation is not implemented yet"));
     }
@@ -646,8 +677,8 @@ fn resolve_task(asked: &str, table: &Table, source: &Path) -> Result<(Task, Vec<
             task,
             Vec::new(),
             Targets {
-                class_index: Vec::new(),
                 values: numbers.into_iter().flatten().collect(),
+                ..Default::default()
             },
         ));
     }
@@ -664,7 +695,7 @@ fn resolve_task(asked: &str, table: &Table, source: &Path) -> Result<(Task, Vec<
         });
         class_index.push(index);
     }
-    Ok((Task::Classification, names, Targets { class_index, values: Vec::new() }))
+    Ok((Task::Classification, names, Targets { class_index, ..Default::default() }))
 }
 
 enum Preset {
@@ -708,6 +739,7 @@ impl Preset {
 
     fn families(&self, task: Task) -> Result<Vec<Family>, CliError> {
         let names: &[&str] = match task {
+            Task::Multilabel => return Ok(vec![Family::Logreg { c: crate::multilabel::GRID.to_vec() }]),
             Task::Classification => &["logreg", "ridge", "knn", "prototype", "rf", "mlp", "svc", "lightgbm", "xgboost"],
             Task::Regression | Task::Similarity | Task::QualityScoring | Task::AnomalyDetection => &["ridge", "knn", "rf", "mlp", "lightgbm", "xgboost"],
             _ => return Err(err("INVALID_INPUT", format!("preset family zoo has no families for task '{}'", task.name()))),
@@ -739,6 +771,7 @@ fn installed_families(names: &[&str], task: Task) -> Result<Vec<Family>, CliErro
 
 fn task_value(text: &str) -> Task {
     match text {
+        "multilabel" => Task::Multilabel,
         "regression" => Task::Regression,
         "quality-scoring" | "quality_scoring" => Task::QualityScoring,
         "anomaly" | "anomaly-detection" | "anomaly_detection" => Task::AnomalyDetection,
@@ -1169,7 +1202,7 @@ fn refit(data: &Dataset, trials: &[TrialResult], specs: &[crate::Spec], best: &s
         }
     };
     let features = crate::fit_features(&trial.config.features.ops, data, selected_rows).map_err(|message| err("TRAIN_FAILED", message))?;
-    let head = crate::fit_rows(spec, data, selected_rows, features.as_ref(), trial.seed).map_err(lift)?;
+    let head = crate::fit_winner(spec, data, selected_rows, features.as_ref(), trial).map_err(lift)?;
     Ok((head, features))
 }
 

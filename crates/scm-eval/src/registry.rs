@@ -120,6 +120,10 @@ impl MetricRegistry {
         let primary = &self.document.default_primary;
         Ok(match parse_task(task)? {
             TaskType::Classification => &primary.classification,
+            TaskType::Multilabel => primary
+                .multilabel
+                .as_deref()
+                .ok_or_else(|| RegistryError("missing multilabel primary metric".into()))?,
             TaskType::Regression => &primary.regression,
             TaskType::Reranking => &primary.reranking,
             TaskType::RelevanceScoring => &primary.relevance_scoring,

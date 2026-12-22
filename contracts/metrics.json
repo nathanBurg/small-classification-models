@@ -16,7 +16,7 @@
     },
     {
       "name": "macro_f1",
-      "tasks": ["classification"],
+      "tasks": ["classification", "multilabel"],
       "direction": "maximize",
       "range": [0.0, 1.0],
       "needs_proba": false,
@@ -25,12 +25,21 @@
     },
     {
       "name": "micro_f1",
-      "tasks": ["classification"],
+      "tasks": ["classification", "multilabel"],
       "direction": "maximize",
       "range": [0.0, 1.0],
       "needs_proba": false,
       "needs_scores": false,
       "description": "Micro-averaged F1 score"
+    },
+    {
+      "name": "subset_accuracy",
+      "tasks": ["multilabel"],
+      "direction": "maximize",
+      "range": [0.0, 1.0],
+      "needs_proba": false,
+      "needs_scores": false,
+      "description": "Fraction of rows whose entire label set matches"
     },
     {
       "name": "weighted_f1",
@@ -450,6 +459,7 @@
   },
   "default_primary": {
     "classification": "macro_f1",
+    "multilabel": "micro_f1",
     "regression": "rmse",
     "reranking": "ndcg@10",
     "relevance_scoring": "ndcg@10",

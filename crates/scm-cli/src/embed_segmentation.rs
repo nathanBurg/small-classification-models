@@ -26,8 +26,7 @@ pub(super) fn run(
     device: &str,
 ) -> Result<Value, CliError> {
     super::require_ort()?;
-    let registry =
-        scm_encoders::load_registry(&super::registry_path(args.registry)?).map_err(core_err)?;
+    let registry = crate::encoders::load_merged(args.registry)?;
     let mut spec = scm_encoders::lookup_encoder(&registry, args.encoder)
         .map_err(core_err)?
         .clone();
@@ -105,8 +104,8 @@ pub(super) fn run(
     let job = format!("embed-{}", spec.name);
     crate::sweep_cmd::checkpoint()?;
     crate::progress::embed(args.json_mode, &job, 0, rows.len(), "start")?;
-    let mut encoder =
-        scm_encoders::load_encoder(&spec, super::model_dir(args)?).map_err(super::load_err)?;
+    let model_dir = super::model_dir(args, &spec)?;
+    let mut encoder = scm_encoders::load_encoder(&spec, &model_dir).map_err(super::load_err)?;
     let info = encoder.info();
     let grid_dir = root.join(&fingerprint);
     let metadata_path = grid_dir.join("segmentation.json");

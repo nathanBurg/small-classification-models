@@ -101,7 +101,7 @@ pub fn run(model: &str, data: &str, opts: Run<'_>) -> Result<Value, CliError> {
         if !loaded.has_tabular_state() {
             return Err(crate::predict::raw_encoder_unavailable(&loaded));
         }
-        let (rows, labels) = raw_table(dataset)?;
+        let (rows, labels) = raw_table(dataset, loaded.manifest.task.task_type)?;
         if rows.is_empty() {
             return Err(invalid("tabular dataset has no rows to score"));
         }
@@ -131,6 +131,7 @@ pub fn run(model: &str, data: &str, opts: Run<'_>) -> Result<Value, CliError> {
     };
     crate::sweep_cmd::checkpoint()?;
     let scored = match loaded.manifest.task.task_type {
+        TaskType::Multilabel => multilabel(&loaded, &table)?,
         TaskType::Classification => classify(&loaded, &table)?,
         TaskType::Regression if raw.is_empty() => regress(&loaded, &table)?,
         _ => {
@@ -152,7 +153,10 @@ pub fn run(model: &str, data: &str, opts: Run<'_>) -> Result<Value, CliError> {
         "schema_version": 1,
         "metrics": scored.metrics,
     });
-    if scored.per_class.is_object() {
+    if let Some(rows) = scored.rows {
+        body["rows"] = json!(rows);
+        body["per_label"] = scored.per_class;
+    } else if scored.per_class.is_object() {
         body["per_class"] = scored.per_class;
         body["confusion_matrix"] = scored.matrix;
     }
@@ -170,7 +174,7 @@ pub fn run(model: &str, data: &str, opts: Run<'_>) -> Result<Value, CliError> {
 
 type Row = Map<String, Value>;
 
-fn raw_table(path: &Path) -> Result<(Vec<Row>, Vec<String>), CliError> {
+fn raw_table(path: &Path, task: TaskType) -> Result<(Vec<Row>, Vec<String>), CliError> {
     if path.join("dataset.json").is_file() {
         let table = read_items_table(path)?;
         let excluded: BTreeSet<_> = read_excluded(path)?.into_iter().collect();
@@ -217,6 +221,9 @@ fn raw_table(path: &Path) -> Result<(Vec<Row>, Vec<String>), CliError> {
             if row.is_empty() {
                 return Err(invalid(format!("row {i} has no feature columns")));
             }
+            if task == TaskType::Multilabel {
+                return scm_data::dataset::multilabel_cell(&label, &format!("row {i}"));
+            }
             tabular_label(&label, &format!("row {i} item {i}"))
         })
         .collect::<Result<_, _>>()?;
@@ -259,9 +266,43 @@ fn time_calls<T>(mut call: impl FnMut() -> Result<T, CliError>) -> Result<(f64, 
 }
 
 struct Score {
+    rows: Option<Vec<Value>>,
     metrics: Value,
     per_class: Value,
     matrix: Value,
+}
+
+fn multilabel(model: &Model, table: &Table) -> Result<Score, CliError> {
+    let names = classes(model);
+    let indicators = |labels: &Vec<String>| scm_data::dataset::label_indicators(&names, labels);
+    let truth = table
+        .labels
+        .iter()
+        .map(|cell| indicators(&scm_data::dataset::multilabel(cell)?))
+        .collect::<Result<Vec<_>, _>>()?;
+    let batch = predict(model, table)?;
+    let predicted = batch
+        .label_sets
+        .iter()
+        .map(indicators)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut metrics = scm_eval::multilabel_metrics(&truth, &predicted, &names)
+        .map_err(|err| invalid(err.to_string()))?;
+    let mut per_label = json!({});
+    for (i, name) in names.iter().enumerate() {
+        for key in ["precision", "recall", "f1"] {
+            per_label[name][key] = json!(metrics.remove(&format!("{key}/{name}")));
+        }
+        per_label[name]["support"] = json!(truth.iter().filter(|row| row[i]).count());
+    }
+    let inputs: Vec<_> = (0..table.rows).map(|i| i.to_string()).collect();
+    let rows = crate::predict::rows(&inputs, None, model, &batch, true)?;
+    Ok(Score {
+        metrics: json!(metrics),
+        per_class: per_label,
+        matrix: Value::Null,
+        rows: Some(rows),
+    })
 }
 
 fn classify(model: &Model, table: &Table) -> Result<Score, CliError> {
@@ -310,6 +351,7 @@ fn classify(model: &Model, table: &Table) -> Result<Score, CliError> {
         );
     }
     Ok(Score {
+        rows: None,
         metrics: json!(metrics),
         per_class: Value::Object(per_class),
         matrix: json!({
@@ -336,6 +378,7 @@ fn regress(model: &Model, table: &Table) -> Result<Score, CliError> {
     let metrics = scm_eval::regression_metrics(&y_true, &y_pred, true)
         .map_err(|err| invalid(err.to_string()))?;
     Ok(Score {
+        rows: None,
         metrics: json!(metrics),
         per_class: Value::Null,
         matrix: Value::Null,
@@ -582,6 +625,7 @@ fn finish(data: &Value, json_mode: bool) -> Result<(), CliError> {
     }
     if let Some(rows) = data["per_class"]
         .as_object()
+        .or_else(|| data["per_label"].as_object())
         .filter(|rows| !rows.is_empty())
     {
         println!("label\tprecision\trecall\tf1\tsupport");

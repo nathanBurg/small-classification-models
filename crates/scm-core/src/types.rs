@@ -387,6 +387,8 @@ impl EncoderSpec {
 #[serde(rename_all = "snake_case")]
 pub enum TaskType {
     Classification,
+    /// Independent binary labels, including the empty set.
+    Multilabel,
     Regression,
     Reranking,
     RelevanceScoring,
@@ -401,6 +403,7 @@ impl TaskType {
     pub fn name(self) -> &'static str {
         match self {
             Self::Classification => "classification",
+            Self::Multilabel => "multilabel",
             Self::Regression => "regression",
             Self::QualityScoring => "quality_scoring",
             Self::AnomalyDetection => "anomaly_detection",
@@ -865,6 +868,9 @@ pub struct TrialResult {
     pub encoder_fingerprints: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cv_metrics: Option<HashMap<String, f64>>,
+    /// Validation F1 cuts in task.classes order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_thresholds: Option<Vec<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cv_metrics_std: Option<HashMap<String, f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -913,6 +919,7 @@ struct TrialResultDe {
     encoder_fingerprints: Option<Vec<String>>,
     #[serde(default)]
     cv_metrics: Option<HashMap<String, f64>>,
+    label_thresholds: Option<Vec<f64>>,
     #[serde(default)]
     cv_metrics_std: Option<HashMap<String, f64>>,
     #[serde(default, deserialize_with = "optional_fold_counts")]
@@ -958,6 +965,7 @@ impl TryFrom<TrialResultDe> for TrialResult {
             limits: raw.limits,
             encoder_fingerprints: raw.encoder_fingerprints,
             cv_metrics: raw.cv_metrics,
+            label_thresholds: raw.label_thresholds,
             cv_metrics_std: raw.cv_metrics_std,
             cv_metrics_n_folds: raw.cv_metrics_n_folds,
             holdout_metrics: raw.holdout_metrics,
@@ -1105,6 +1113,13 @@ pub struct SystemMetricDef {
 pub struct DefaultPrimary {
     #[serde(deserialize_with = "non_empty_string")]
     pub classification: String,
+    /// Older registry overrides can omit this task.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_non_empty_string"
+    )]
+    pub multilabel: Option<String>,
     #[serde(deserialize_with = "non_empty_string")]
     pub regression: String,
     #[serde(deserialize_with = "non_empty_string")]

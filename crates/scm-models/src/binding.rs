@@ -32,7 +32,7 @@ fn payload(manifest: &ModelManifest) -> Result<Vec<u8>, Error> {
         None => Value::Null,
     };
     let kind = serde_json::to_value(task.task_type).map_err(|err| invalid(err.to_string()))?;
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "classes": classes,
         "dims": manifest.encoders.iter().map(|enc| enc.dim).collect::<Vec<_>>(),
         "features": manifest.features.iter().map(feature_json).collect::<Vec<_>>(),
@@ -40,6 +40,11 @@ fn payload(manifest: &ModelManifest) -> Result<Vec<u8>, Error> {
         "head_classes": manifest.head.params.get("classes").cloned().unwrap_or(Value::Null),
         "task": {"primary_metric": metric, "target": &task.target, "type": kind},
     });
+    if task.task_type == scm_core::TaskType::Multilabel {
+        // Binding JSON supports integers. Preserve the exact comparison boundary.
+        let cuts = crate::linear::thresholds(&manifest.head.params, task.classes.as_ref().map_or(0, Vec::len))?;
+        body["threshold_bits"] = serde_json::json!(cuts.into_iter().map(f64::to_bits).collect::<Vec<_>>());
+    }
     python_json(&body)
 }
 

@@ -51,10 +51,16 @@ pub fn run(
             "segmentation sweep requires an imported segmentation dataset",
         ));
     }
+    let multilabel = args.task.trim() == "multilabel"
+        || matches!(&task, Ok(Some(t)) if t.task_type == scm_core::TaskType::Multilabel);
     let split = split.filter(|_| source.is_dir());
-    let recorded = split
-        .map(|name| scm_data::split::read_cv(source, name))
-        .transpose()?;
+    let recorded = if multilabel && source.join("items.parquet").is_file() {
+        scm_data::split::multilabel_cv(source, split)?
+    } else {
+        split
+            .map(|name| scm_data::split::read_cv(source, name).map(|cv| (name, cv)))
+            .transpose()?
+    };
     let features = sweep_embed::prepare(
         args.dataset,
         embeddings,
@@ -63,7 +69,7 @@ pub fn run(
         task?,
     )?;
     checkpoint()?;
-    let cv = split.zip(recorded).map(|(name, recorded)| NamedCv {
+    let cv = recorded.map(|(name, recorded)| NamedCv {
         name,
         dataset_name: recorded.dataset_name,
         strategy: recorded.strategy,

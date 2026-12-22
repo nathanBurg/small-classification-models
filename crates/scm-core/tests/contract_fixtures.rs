@@ -115,6 +115,8 @@ fn encoder_spec_onnx_outputs_round_trip() {
 #[test]
 fn valid_fixtures_deserialize() {
     let _: DatasetSpec = serde_json::from_value(load("fixtures/valid/dataset_spec.json")).unwrap();
+    let _: DatasetSpec =
+        serde_json::from_value(load("fixtures/valid/dataset_spec_multilabel.json")).unwrap();
     let manifest: ModelManifest =
         serde_json::from_value(load("fixtures/valid/model_manifest.json")).unwrap();
     assert_eq!(
@@ -467,6 +469,7 @@ fn task_enum_default_primary_and_variants_agree() {
     primary_keys.sort();
     let variants = [
         TaskType::Classification,
+        TaskType::Multilabel,
         TaskType::Regression,
         TaskType::Reranking,
         TaskType::RelevanceScoring,

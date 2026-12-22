@@ -87,7 +87,10 @@ pub(crate) fn run(
         "head_family": manifest.head.family,
         "schema_version": manifest.schema_version,
     });
-    if manifest.task.task_type == TaskType::Classification {
+    if matches!(
+        manifest.task.task_type,
+        TaskType::Classification | TaskType::Multilabel
+    ) {
         info["labels"] = json!(manifest.task.classes.as_deref().unwrap_or_default());
     }
 
@@ -513,4 +516,35 @@ fn invalid(message: impl Into<String>) -> CliError {
 
 fn internal(message: impl Into<String>) -> CliError {
     CliError::new("INTERNAL", message)
+}
+
+#[test]
+fn multilabel_route_uses_independent_probabilities() {
+    let dir = tempfile::tempdir().unwrap();
+    let head = scm_models::LogregTrainer::default()
+        .fit_multilabel(
+            &[-1., 1.],
+            1,
+            &[&[false, false], &[true, true]],
+            &["a".into(), "b".into()],
+        )
+        .unwrap();
+    let stamp = scm_models::ArtifactStamp {
+        created_at: "2026-01-01T00:00:00Z".into(),
+        fingerprint: "ab".repeat(32),
+        dataset: "example".into(),
+        version: "1".into(),
+    };
+    scm_models::write_artifact(dir.path(), &head, &stamp).unwrap();
+    let model = Model::load(dir.path()).unwrap();
+    let (status, body) = route(
+        "POST",
+        "/predict/batch",
+        br#"{"embeddings":[[-1],[1]]}"#,
+        &json!({}),
+        &model,
+    );
+    assert_eq!(status, 200);
+    assert_eq!(body["predictions"][0]["labels"], json!([]));
+    assert_eq!(body["predictions"][1]["labels"], json!(["a", "b"]));
 }
