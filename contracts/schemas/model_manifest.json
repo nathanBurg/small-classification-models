@@ -109,6 +109,7 @@
           "type": "string",
           "enum": [
             "classification",
+            "multilabel",
             "regression",
             "reranking",
             "relevance_scoring",
@@ -300,7 +301,10 @@
         },
         "params": {
           "type": "object",
-          "description": "Free-form parameter map"
+          "description": "For multilabel logreg, classes and thresholds align with the rows of coef and intercept.",
+          "properties": {
+            "thresholds": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 } }
+          }
         },
         "decision": {
           "type": "string"

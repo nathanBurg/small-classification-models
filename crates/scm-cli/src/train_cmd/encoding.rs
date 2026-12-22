@@ -21,6 +21,7 @@ pub(crate) struct Fitted {
 
 pub(crate) fn fit<'a>(
     cells: impl IntoIterator<Item = &'a str>,
+    task: scm_core::TaskType,
     validate: impl Fn(usize, &Value) -> Result<(), CliError>,
 ) -> Result<Fitted, CliError> {
     let mut rows = Vec::new();
@@ -52,7 +53,17 @@ pub(crate) fn fit<'a>(
                     .ok_or_else(|| failed(format!("missing tabular column(s): {name}")))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        if cells
+        if task == scm_core::TaskType::Multilabel {
+            // The sweep fits zscore on each training fold, so this encoder is stateless.
+            columns.push(json!({"name": name, "op": "standardize"}));
+            means.push(0.);
+            scales.push(1.);
+            for (row, cell) in vectors.iter_mut().zip(cells) {
+                row.push(number(cell).ok_or_else(|| {
+                    super::invalid("multilabel tabular encoding requires numeric features")
+                })? as f32);
+            }
+        } else if cells
             .iter()
             .all(|cell| missing(cell) || number(cell).is_some())
         {
@@ -113,7 +124,9 @@ pub(super) fn prepare(
         columns,
         means,
         scales,
-    } = fit(cells.iter().map(String::as_str), |_, _| Ok(()))?;
+    } = fit(cells.iter().map(String::as_str), task.task_type, |_, _| {
+        Ok(())
+    })?;
     let width = vectors[0].len();
     let mut spec: EncoderSpec = serde_json::from_value(
         serde_json::from_str::<Value>(include_str!("../../../../contracts/encoders.json"))

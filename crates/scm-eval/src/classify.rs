@@ -20,6 +20,43 @@ pub fn macro_f1_labels(y_true: &[i32], y_pred: &[i32], labels: &[i32]) -> Result
     Ok(f1_mean(y_true, y_pred, labels))
 }
 
+/// Scores for binary indicator rows in class order. Undefined ratios count as zero.
+/// Per-label keys are prefixed so they fit the numeric trial and manifest maps.
+pub fn multilabel_metrics(truth: &[Vec<bool>], predicted: &[Vec<bool>], classes: &[String]) -> Result<BTreeMap<String, f64>> {
+    let n = lengths(&[("truth", truth.len()), ("predicted", predicted.len())])?;
+    let k = classes.len();
+    if k == 0
+        || truth.iter().chain(predicted).any(|row| row.len() != k)
+        || classes.iter().collect::<std::collections::HashSet<_>>().len() != k
+    {
+        return Err(invalid("multilabel rows must match a nonempty list of unique classes"));
+    }
+    let (mut hits, mut guesses, mut support) = (vec![0.; k], vec![0.; k], vec![0.; k]);
+    let mut exact = 0;
+    for (actual, pred) in truth.iter().zip(predicted) {
+        exact += usize::from(actual == pred);
+        for i in 0..k {
+            hits[i] += f64::from(actual[i] && pred[i]);
+            guesses[i] += f64::from(pred[i]);
+            support[i] += f64::from(actual[i]);
+        }
+    }
+    let (precision, recall, f1) = ratios(&hits, &guesses, &support);
+    let mut metrics = BTreeMap::new();
+    metrics.insert("subset_accuracy".into(), exact as f64 / n as f64);
+    metrics.insert(
+        "micro_f1".into(),
+        div(2. * hits.iter().sum::<f64>(), guesses.iter().chain(&support).sum()),
+    );
+    metrics.insert("macro_f1".into(), mean(&f1));
+    for (i, name) in classes.iter().enumerate() {
+        metrics.insert(format!("precision/{name}"), precision[i]);
+        metrics.insert(format!("recall/{name}"), recall[i]);
+        metrics.insert(format!("f1/{name}"), f1[i]);
+    }
+    Ok(metrics)
+}
+
 /// Fold dict from `classification_metrics` with `canonical_only` and `zero_division=0`.
 /// Undefined kappa and ROC AUC are omitted. `top_k_accuracy` uses k = 2. ECE uses 15 bins.
 pub fn classification_metrics(y_true: &[i32], y_pred: &[i32], classes: &[i32], proba: Option<&[f64]>) -> Result<BTreeMap<String, f64>> {
@@ -444,4 +481,19 @@ fn rows_sum_to_one(proba: &[f64], n: usize, width: usize) -> bool {
         let sum: f64 = proba[row * width..(row + 1) * width].iter().sum();
         (sum - 1.0).abs() <= atol + 1e-5
     })
+}
+
+#[test]
+fn multilabel_partial_matches_and_empty_sets() {
+    let names = ["a".into(), "b".into(), "unused".into()];
+    let truth = [vec![true, true, false], vec![true, false, false], vec![false; 3]];
+    let guesses = [vec![true, false, false], vec![false, true, false], vec![false; 3]];
+    let m = multilabel_metrics(&truth, &guesses, &names).unwrap();
+    assert_eq!(m["precision/a"], 1.);
+    assert_eq!(m["recall/a"], 0.5);
+    assert_eq!(m["f1/unused"], 0.);
+    assert_eq!(m["micro_f1"], 2. / 5.);
+    assert_eq!(m["macro_f1"], 2. / 9.);
+    assert_eq!(m["subset_accuracy"], 1. / 3.);
+    assert!(multilabel_metrics(&truth, &guesses, &names[..2]).is_err());
 }

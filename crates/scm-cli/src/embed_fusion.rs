@@ -121,7 +121,8 @@ pub(super) fn run(
             })
             .collect();
         let (token, fitted) = if modality == "tabular" {
-            let fitted = fit(items.iter().map(|item| item.cell.as_str()), |index, row| {
+            let cells = items.iter().map(|item| item.cell.as_str());
+            let fitted = fit(cells, dataset.task.task_type, |index, row| {
                 let item = &items[index];
                 if fingerprint(row).map_err(train)? != item.digest {
                     return Err(train(format!(

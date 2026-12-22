@@ -38,7 +38,7 @@ pub use xgb_train::XgbTrainer;
 pub use binding::ops_cache_token;
 pub use error::Error;
 pub use features::Pipeline;
-pub use linear::{probs, softmax};
+pub use linear::{independent_probabilities, probs, softmax};
 pub use manifest::load_manifest;
 pub use publish::write_artifact_with;
 use scm_core::{ModelManifest, TaskType};
@@ -50,6 +50,8 @@ use tensors::Tensor;
 #[derive(Debug, Clone, PartialEq)]
 pub struct PredictionBatch {
     pub labels: Vec<String>,
+    /// Active labels per input for multilabel classification.
+    pub label_sets: Vec<Vec<String>>,
     pub scores: Vec<Vec<f64>>,
     pub probabilities: Option<Vec<Vec<f64>>>,
 }
@@ -103,6 +105,19 @@ impl Model {
         let parsed = manifest::load_manifest(&text)?;
         if mode == Load::Serve && parsed.task.task_type == TaskType::Segmentation {
             return Err(Error::Unsupported("segmentation is only supported by predict".into()));
+        }
+        if parsed.task.task_type == TaskType::Multilabel {
+            let classes = linear::classes(&parsed.head.params)?;
+            if parsed.head.layout != "linear"
+                || parsed.head.family != "logreg"
+                || parsed.head.decision_threshold.is_some()
+                || parsed.task.classes.as_ref() != Some(&classes)
+                || classes.windows(2).any(|pair| pair[0] >= pair[1])
+                || classes.iter().any(|name| name.is_empty() || name.contains('|'))
+            {
+                return Err(error::invalid("expected multilabel logreg with sorted unique classes"));
+            }
+            linear::thresholds(&parsed.head.params, classes.len())?;
         }
         registry::check_fingerprints(&parsed)?;
         if serve && parsed.portable {
@@ -254,6 +269,7 @@ impl Model {
         // in artifact.py (`_AS_REGRESSION`).
         let task = match self.manifest.task.task_type {
             TaskType::Classification | TaskType::Segmentation => "classification",
+            TaskType::Multilabel => "multilabel",
             TaskType::Regression
             | TaskType::Reranking
             | TaskType::RelevanceScoring

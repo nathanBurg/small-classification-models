@@ -365,7 +365,6 @@ fn finish_import(source: &str, dest: &Path, loaded: Loaded, created_at: &str, re
     if let Some(pair) = items.windows(2).find(|pair| pair[0].id == pair[1].id) {
         return Err(nfc_collision(&pair[0].id, &pair[0].rel, &pair[1].rel));
     }
-    let classes = class_list(&items);
     let version = dataset_version(&version_rows(&items, &HashSet::new())).map_err(|err| invalid(err.to_string()))?;
     let modalities = if modalities.is_empty() {
         BTreeMap::from([(modality.clone(), items[0].column.clone())])
@@ -378,9 +377,13 @@ fn finish_import(source: &str, dest: &Path, loaded: Loaded, created_at: &str, re
         task_body["segmentation"] = json!(segmentation);
     }
     if task == "classification" {
+        task_body["classes"] = json!(class_list(&items));
+    } else if task == "multilabel" {
+        let classes: std::collections::BTreeSet<_> = items.iter()
+            .flat_map(|item| item.label.split('|')).filter(|name| !name.is_empty()).collect();
         task_body["classes"] = json!(classes);
     }
-    if !sdk_task {
+    if !sdk_task || task == "multilabel" {
         task_body["primary_metric"] = json!(primary);
     }
     let uri = if sdk_task || matches!(source_kind.as_str(), "parquet" | "folder") { file_uri(&root) } else { format!("file://{}", absolute(&root)) };
@@ -624,17 +627,19 @@ fn parse_task(task: &str) -> Result<Option<TaskType>, CliError> {
     match task {
         "auto" => Ok(None),
         "classification" => Ok(Some(TaskType::Classification)),
+        "multilabel" => Ok(Some(TaskType::Multilabel)),
         "regression" => Ok(Some(TaskType::Regression)),
         "similarity" => Ok(Some(TaskType::Similarity)),
         "quality-scoring" => Ok(Some(TaskType::QualityScoring)),
         "segmentation" => Ok(Some(TaskType::Segmentation)),
         other => Err(invalid(format!("unknown task '{other}'"))
-            .with_hint("Pass auto, classification, regression, similarity, quality-scoring, or segmentation")),
+            .with_hint("Pass auto, classification, multilabel, regression, similarity, quality-scoring, or segmentation")),
     }
 }
 fn task_bits(kind: &TaskType) -> Result<(&'static str, &'static str), CliError> {
     match kind {
         TaskType::Classification => Ok(("classification", "accuracy")),
+        TaskType::Multilabel => Ok(("multilabel", "micro_f1")),
         TaskType::Regression => Ok(("regression", "rmse")),
         TaskType::QualityScoring => Ok(("quality-scoring", "rmse")),
         TaskType::Segmentation => Ok(("segmentation", "miou")),
@@ -853,7 +858,13 @@ fn read_items_for_spec(path: &Path, spec: &DatasetSpec) -> Result<ItemsTable, Cl
             if segmentation {
                 require_stored_hash(&labels[index], &what)?;
             }
-            validate_label(&labels[index], &what)?;
+            if spec.task.task_type == TaskType::Multilabel {
+                if multilabel(&labels[index])?.join("|") != labels[index] {
+                    return Err(invalid(format!("{what} is not a canonical label set")));
+                }
+            } else {
+                validate_label(&labels[index], &what)?;
+            }
             reject_non_nfc(&labels[index], &what)?;
             if let Some(classes) = &spec.task.classes {
                 for class in classes {
@@ -1012,6 +1023,9 @@ pub fn python_float_repr(value: f64) -> String {
 }
 
 fn labels_of(spec: &DatasetSpec, items: &[Item]) -> Vec<String> {
+    if spec.task.task_type == TaskType::Multilabel {
+        return spec.task.classes.clone().unwrap_or_default();
+    }
     if spec.task.task_type == TaskType::Segmentation {
         return spec.task.segmentation.iter().flat_map(|spec| spec.class_map.values().cloned()).collect();
     }
@@ -1275,6 +1289,9 @@ fn load_mapped(
         ("split", options.split.as_deref()), ("weight", options.weight.as_deref()),
     ];
     let mut used: HashSet<&str> = modalities.values().map(String::as_str).collect();
+    if requested == Some(TaskType::Multilabel) && (used.contains(label) || options.split.as_deref().is_some_and(|name| used.contains(name))) {
+        return Err(invalid("multilabel targets and split roles cannot be input features"));
+    }
     for (role, column) in roles {
         if let Some(column) = column {
             if !headers.contains(column) {
@@ -1317,6 +1334,14 @@ fn load_mapped(
             item.meta = Some(canonical_json(&Value::Object(row)).map_err(|err| invalid(format!("row {index} meta is not JSON: {err}")))?);
         }
         items.push(item);
+    }
+    if kind == TaskType::Multilabel && options.split.is_some() {
+        let mut roles = HashMap::new();
+        for item in &items {
+            if roles.insert(&item.hash, &item.split).is_some_and(|prior| prior != &item.split) {
+                return Err(invalid("duplicate multilabel content crosses split roles"));
+            }
+        }
     }
     let items = collapse_items(items, &mut warnings, parquet)?;
     let modality = if modalities.len() == 1 {
@@ -1432,7 +1457,9 @@ fn jsonl_item(
     if parquet && is_non_finite(raw) {
         return Err(non_finite_label(task, &where_));
     }
-    if task == "classification" {
+    if task == "multilabel" {
+        item.label = multilabel_cell(raw, &where_)?;
+    } else if task == "classification" {
         let text = classification_label(raw).ok_or_else(|| invalid(format!("{where_} unsupported label type")))?;
         validate_label(&text, &format!("{where_} label"))?;
         item.label = text.nfc().collect();
@@ -1639,7 +1666,12 @@ fn resolve_parquet_task(
 fn load_tabular(
     source: &str, path: &Path, requested: Option<TaskType>, rows: Vec<Map<String, Value>>, parquet: bool,
 ) -> Result<Loaded, CliError> {
-    let (task, primary, auto, mut warnings) = if parquet {
+    let (task, primary, auto, mut warnings) = if requested == Some(TaskType::Multilabel) {
+        if !rows[0].contains_key("label") {
+            return Err(invalid(format!("{source} is missing a label column")));
+        }
+        ("multilabel", "micro_f1", false, Vec::new())
+    } else if parquet {
         let (kind, auto) = resolve_parquet_task(source, &rows, requested, false)?;
         let (task, primary) = task_bits(&kind)?;
         (task, primary, auto, Vec::new())
@@ -1666,8 +1698,10 @@ fn load_tabular(
         let id = index.to_string();
         let rel = id.clone();
         let where_ = format!("row {index} item {id}");
-        let numeric_label = (task != "classification").then(|| jsonl_number(&raw)).flatten();
-        let label = if raw.is_null() {
+        let numeric_label = (!matches!(task, "classification" | "multilabel")).then(|| jsonl_number(&raw)).flatten();
+        let label = if task == "multilabel" {
+            multilabel_cell(&raw, &where_)?
+        } else if raw.is_null() {
             return Err(invalid(format!("{where_} is missing label column 'label'")));
         } else if let Some(number) = numeric_label.filter(|_| parquet) {
             python_float_repr(number)
@@ -1703,6 +1737,37 @@ fn load_tabular(
         sdk_task: false,
         segmentation: None,
     })
+}
+
+/// Parse a pipe-delimited label set. Only a blank cell denotes no labels.
+pub fn multilabel(text: &str) -> Result<Vec<String>, CliError> {
+    reject_controls(text, "multilabel target")?;
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut labels = text.split('|').map(|label| label.trim().nfc().collect::<String>()).collect::<Vec<_>>();
+    if labels.iter().any(String::is_empty) {
+        return Err(invalid("empty label between or beside '|' separators"));
+    }
+    labels.sort_unstable();
+    labels.dedup();
+    Ok(labels)
+}
+
+/// Encode a label set against the sorted training vocabulary.
+pub fn label_indicators(names: &[String], labels: &[String]) -> Result<Vec<bool>, CliError> {
+    let mut row = vec![false; names.len()];
+    for label in labels {
+        let index = names.binary_search(label).map_err(|_| invalid(format!("label not in training vocabulary: {label}")))?;
+        row[index] = true;
+    }
+    Ok(row)
+}
+
+/// Normalize table targets before hashing or scoring.
+pub fn multilabel_cell(raw: &Value, location: &str) -> Result<String, CliError> {
+    let text = raw.as_str().ok_or_else(|| invalid(format!("{location} multilabel target must be a string")))?;
+    Ok(multilabel(text)?.join("|"))
 }
 
 /// Normalize a classification target read from a tabular source.

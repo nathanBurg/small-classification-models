@@ -173,15 +173,10 @@ fn read_items(dataset: &Path) -> Result<Vec<Item>, CliError> {
 
 fn label_at(column: &scm_data::ColumnValues, index: usize) -> Result<String, CliError> {
     match column {
-        scm_data::ColumnValues::Text(values) if !values[index].is_empty() => {
-            Ok(values[index].clone())
-        }
+        scm_data::ColumnValues::Text(values) => Ok(values[index].clone()),
         scm_data::ColumnValues::Float(values) => serde_json::Number::from_f64(values[index])
             .map(|number| number.to_string())
             .ok_or_else(|| super::invalid("item label must be a string or number")),
-        scm_data::ColumnValues::Text(_) => {
-            Err(super::invalid("item label must be a string or number"))
-        }
     }
 }
 

@@ -411,6 +411,7 @@ fn std_of(trial: &TrialResult, primary: &str) -> f64 {
 fn default_primary(task: &TaskType) -> Result<&'static str, CliError> {
     Ok(match task {
         TaskType::Classification => "macro_f1",
+        TaskType::Multilabel => "micro_f1",
         TaskType::Regression | TaskType::QualityScoring => "rmse",
         TaskType::Reranking | TaskType::RelevanceScoring => "ndcg@10",
         TaskType::AnomalyDetection => "auroc",

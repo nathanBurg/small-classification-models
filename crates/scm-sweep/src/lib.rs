@@ -31,6 +31,7 @@ use scm_models::{
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
+mod multilabel;
 mod objectives;
 pub use objectives::{ObjectiveSpec, metric_value};
 mod resources;
@@ -56,6 +57,7 @@ pub use scm_core::TaskType as Task;
 fn primary(task: Task) -> Result<&'static str> {
     Ok(match task {
         Task::Classification => "macro_f1",
+        Task::Multilabel => "micro_f1",
         Task::Regression | Task::QualityScoring => "rmse",
         Task::AnomalyDetection => "auroc",
         Task::Similarity => "spearman",
@@ -160,6 +162,12 @@ impl Family {
     }
 
     fn check_task(&self, task: Task) -> Result<()> {
+        if task == Task::Multilabel {
+            return match self {
+                Self::Logreg { .. } => Ok(()),
+                _ => Err(invalid("multilabel requires logreg")),
+            };
+        }
         let (name, classification) = match self {
             Self::Logreg { .. } => ("logreg", true),
             Self::LinearSvc { .. } => ("linear_svc", true),
@@ -215,7 +223,7 @@ pub struct SweepConfig {
     pub metric: Option<&'static str>,
 }
 
-/// Row-major features and either class indexes or continuous targets.
+/// Row-major features with class indexes, multilabel indicator rows, or continuous targets.
 pub struct Dataset {
     pub x: Vec<f64>,
     pub width: usize,
@@ -225,6 +233,7 @@ pub struct Dataset {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Labels {
     Class { y: Vec<usize>, names: Vec<String> },
+    Multilabel { y: Vec<Vec<bool>>, names: Vec<String> },
     Value(Vec<f64>),
     Ranking { y: Vec<f64>, queries: Vec<String> },
 }
@@ -233,7 +242,7 @@ impl Labels {
     fn values(&self) -> Option<&[f64]> {
         match self {
             Self::Value(y) | Self::Ranking { y, .. } => Some(y),
-            Self::Class { .. } => None,
+            Self::Class { .. } | Self::Multilabel { .. } => None,
         }
     }
 
@@ -402,7 +411,7 @@ impl Sweeper {
         let n = check_data(model_task, data)?;
         let class_indices = segmentation.map(|mode| check_segmentation(mode, data, n)).transpose()?;
         let folds = match &self.config.folds {
-            Some(folds) => provided_folds(folds, n)?,
+            Some(folds) => provided_folds(folds, n, task == Task::Multilabel && refit.is_some())?,
             None => folds_for(&self.config, data, n)?,
         };
         if refit.is_some_and(|rows| rows.is_empty() || rows.iter().any(|&row| row >= n)) {
@@ -431,6 +440,14 @@ impl Sweeper {
                 &all_rows
             }
         };
+        if task == Task::Multilabel {
+            let train: std::collections::HashSet<_> = refit.iter().copied().collect();
+            let test: std::collections::HashSet<_> = holdout_test.unwrap_or_default().iter().copied().collect();
+            let fit_rows: std::collections::HashSet<_> = folds.iter().flat_map(|(fit, _)| fit.iter().copied()).collect();
+            if fit_rows != train || !train.is_disjoint(&test) || folds.iter().any(|(_, val)| val.iter().any(|row| test.contains(row))) {
+                return Err(invalid("multilabel folds must exclude holdout test rows"));
+            }
+        }
         let refit_split = (refit, holdout.map(|(_, test)| test));
         let budget = [
             self.config.time_budget.map(|limit| (limit, "time_budget")),
@@ -469,7 +486,7 @@ impl Sweeper {
                 return Ok(FitOutcome::Cancelled);
             }
             let mut trial_config = trial_config(spec, &self.ops, self.preset_encoder.as_deref());
-            if portable {
+            if portable && task != Task::Multilabel {
                 // The config identifies the Python plan slot. TrialResult.runtime
                 // records the implementation that actually ran it.
                 trial_config.backend = TrainerBackend::Sklearn;
@@ -556,8 +573,7 @@ impl Sweeper {
         let (summary, best, features) = if let Some(&slot) = order.first() {
             let winner = &ran[slot];
             let features = fit_features(&self.ops, data, refit).map_err(Error::InvalidInput)?;
-            let seed = trials[slot].seed;
-            let best = fit_rows(&winner.spec, data, refit, features.as_ref(), seed)?;
+            let best = fit_winner(&winner.spec, data, refit, features.as_ref(), &trials[slot])?;
             let summary = summary(&self.config, data, n, &trials, &leaderboard[0].trial_id, (metric, splits))?;
             (Some(summary), Some(best), features)
         } else {
@@ -639,6 +655,7 @@ struct Ran {
     utility: f64,
     folds: Vec<f64>,
     metrics: BTreeMap<String, Vec<f64>>,
+    label_thresholds: Option<Vec<f64>>,
     error: Option<(TrialStatus, String)>,
     holdout_metrics: Option<std::collections::BTreeMap<String, f64>>,
     fit_seconds: Option<f64>,
@@ -707,6 +724,12 @@ fn check_data(task: Task, data: &Dataset) -> Result<usize> {
         return Err(invalid("ranking task requires one query id per row"));
     }
     match (task, &data.labels) {
+        (Task::Multilabel, Labels::Multilabel { y, names }) => {
+            if names.is_empty() || names.windows(2).any(|w| w[0] >= w[1]) || y.len() != n || y.iter().any(|row| row.len() != names.len()) {
+                return Err(invalid("multilabel requires aligned rows and at least one training label"));
+            }
+        }
+        (Task::Multilabel, _) | (_, Labels::Multilabel { .. }) => return Err(invalid("multilabel task and labels must match")),
         (Task::Classification, Labels::Class { y, names }) => {
             if y.len() != n || names.len() < 2 || y.iter().any(|label| *label >= names.len()) {
                 return Err(invalid("classification labels must index the class list"));
@@ -738,8 +761,8 @@ fn check_segmentation(mode: &SegmentationMode, data: &Dataset, n: usize) -> Resu
     indices.iter().map(|&index| i32::try_from(index).map_err(|_| invalid("segmentation class index exceeds i32"))).collect()
 }
 
-fn provided_folds(folds: &[(Vec<usize>, Vec<usize>)], n: usize) -> Result<Vec<(Vec<usize>, Vec<usize>)>> {
-    if folds.len() < 2 {
+fn provided_folds(folds: &[(Vec<usize>, Vec<usize>)], n: usize, allow_single: bool) -> Result<Vec<(Vec<usize>, Vec<usize>)>> {
+    if folds.is_empty() || (!allow_single && folds.len() < 2) {
         return Err(invalid("shape mismatch: need at least two folds"));
     }
     for (train, val) in folds {
@@ -838,7 +861,9 @@ fn run_trial(
             return unranked(index, spec, TrialStatus::Pruned, reason);
         }
     }
-    let holdout = holdout_test.map(|test| (refit, test));
+    // Thresholds and ranking use only validation predictions. Never probe the test split here.
+    let mut validation = Vec::new();
+    let holdout = holdout_test.filter(|_| task != Task::Multilabel).map(|test| (refit, test));
     let splits = folds.iter().map(|(train, val)| (train.as_slice(), val.as_slice())).chain(holdout);
     for (fold, (train, val)) in splits.enumerate() {
         let key = (cache.token.clone(), fold);
@@ -855,7 +880,13 @@ fn run_trial(
             Err(err) => return failed(index, spec, err.to_string()),
         };
         fit_seconds += started.map_or(0.0, |tick| tick.elapsed().as_secs_f64());
-        if fold == folds.len() {
+        if task == Task::Multilabel {
+            let scored = transform_rows(data, val, features.as_ref()).and_then(|(x, width)| multilabel::probabilities(&head, &x, width));
+            match scored {
+                Ok(probs) => validation.push(probs),
+                Err(err) => return failed(index, spec, err.to_string()),
+            }
+        } else if fold == folds.len() {
             match score_holdout(&head, data, val, features.as_ref(), task) {
                 Ok(metrics) => holdout_metrics = Some(metrics),
                 Err(err) => return failed(index, spec, err.to_string()),
@@ -884,6 +915,14 @@ fn run_trial(
             }
         }
     }
+    let label_thresholds = if let Labels::Multilabel { y, names } = &data.labels {
+        match multilabel::validate(y, names, folds, &validation, &mut metrics) {
+            Ok(cuts) => Some(cuts),
+            Err(err) => return failed(index, spec, err.to_string()),
+        }
+    } else {
+        None
+    };
     let Some(scores) = metrics.get(metric) else {
         return failed(index, spec, format!("{metric} missing from fold metrics"));
     };
@@ -895,6 +934,7 @@ fn run_trial(
         utility: metric_weight(metric) * score,
         folds: scores.clone(),
         metrics,
+        label_thresholds,
         error: None,
         holdout_metrics,
         fit_seconds: cache.full_metrics.then_some(fit_seconds),
@@ -913,6 +953,7 @@ fn unranked(index: usize, spec: &Spec, status: TrialStatus, error: String) -> Ra
         utility: f64::NEG_INFINITY,
         folds: Vec::new(),
         metrics: BTreeMap::new(),
+        label_thresholds: None,
         error: Some((status, error)),
         holdout_metrics: None,
         fit_seconds: None,
@@ -927,8 +968,22 @@ fn transform_rows(data: &Dataset, rows: &[usize], features: Option<&Pipeline>) -
     }
 }
 
+fn fit_winner(spec: &Spec, data: &Dataset, rows: &[usize], features: Option<&Pipeline>, trial: &TrialResult) -> Result<Head> {
+    let mut head = fit_rows(spec, data, rows, features, trial.seed)?;
+    if let Head::Linear(linear) = &mut head {
+        if let Some(cuts) = &mut linear.label_thresholds {
+            cuts.clone_from(trial.label_thresholds.as_ref().ok_or_else(|| invalid("winning trial lacks validation thresholds"))?);
+        }
+    }
+    Ok(head)
+}
+
 fn fit_rows(spec: &Spec, data: &Dataset, rows: &[usize], features: Option<&Pipeline>, seed: u64) -> Result<Head> {
     let (x, width) = transform_rows(data, rows, features)?;
+    if let (Spec::Logreg(c), Labels::Multilabel { y, names }) = (spec, &data.labels) {
+        let targets: Vec<_> = rows.iter().map(|&i| y[i].as_slice()).collect();
+        return LogregTrainer { c: *c }.fit_multilabel(&x, width, &targets, names).map(Head::Linear).map_err(model);
+    }
     match spec {
         Spec::Lightgbm(n_estimators, num_leaves, min_child_samples, max_bytes) => {
             let trainer = GbdtTrainer {
@@ -1240,6 +1295,7 @@ fn probability_labels(probabilities: &[Vec<f64>]) -> Vec<i32> {
 
 fn predict_head(head: &Head, x: &[f64], n: usize, width: usize) -> Result<Vec<i32>> {
     match head {
+        Head::Linear(head) if head.label_thresholds.is_some() => Err(invalid("single class prediction is undefined for multilabel heads")),
         Head::Linear(head) => Ok(predict_labels(head, x, n, width)),
         Head::Svc(head) => head.predict(x, width).map_err(model),
         Head::Svr(_) => Err(invalid("classification needs a classification head")),
@@ -1522,6 +1578,9 @@ fn trial_result(splits: &str, trial: &Ran, trial_config: TrialConfig, digest: St
     if let Some((_, error)) = &trial.error {
         parsed["error"] = serde_json::Value::String(error.clone());
     } else {
+        if let Some(cuts) = &trial.label_thresholds {
+            parsed["label_thresholds"] = serde_json::to_value(cuts)?;
+        }
         if let Some(metrics) = &trial.holdout_metrics {
             parsed["holdout_metrics"] = serde_json::to_value(metrics)?;
         }
@@ -1555,7 +1614,7 @@ fn summary(config: &SweepConfig, data: &Dataset, n: usize, trials: &[TrialResult
     let task_type = config.task.name();
     let target = if config.task == Task::Segmentation { "mask" } else { "label" };
     let classes = match &data.labels {
-        Labels::Class { names, .. } => format!(",\"classes\":{}", serde_json::to_string(names)?),
+        Labels::Class { names, .. } | Labels::Multilabel { names, .. } => format!(",\"classes\":{}", serde_json::to_string(names)?),
         _ => String::new(),
     };
     let max_trials = config.max_trials.map(|max| max.to_string()).unwrap_or_else(|| "null".into());

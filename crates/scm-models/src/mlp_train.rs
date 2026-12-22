@@ -353,6 +353,7 @@ pub(crate) fn score(
         scores.push(out);
     }
     Ok(PredictionBatch {
+        label_sets: Vec::new(),
         labels,
         probabilities: (!classes.is_empty()).then(|| scores.clone()),
         scores,

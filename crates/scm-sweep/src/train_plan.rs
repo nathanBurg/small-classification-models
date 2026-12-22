@@ -40,6 +40,13 @@ impl TrainPlan {
     }
 
     fn build(args: &Args<'_>, dataset: &DatasetSpec, extras: &[&str]) -> Result<Self, CliError> {
+        if dataset.task.task_type == Task::Multilabel {
+            let grid: Vec<_> = crate::multilabel::GRID.into_iter().map(Spec::Logreg).collect();
+            let ops = crate::multilabel::train_ops();
+            let configs: Vec<_> = grid.iter().map(|spec| trial_config(spec, &ops, Some("tabular-passthrough"))).collect();
+            let digest = content_hash_text(&json!([dataset.task, dataset.version, args.folds, args.seed, args.max_trials, configs]).to_string());
+            return Ok(Self { grid, digest });
+        }
         let classification = dataset.task.task_type == Task::Classification;
         let families = if classification {
             &["logreg", "ridge", "knn", "prototype", "rf", "mlp", "svc"][..]

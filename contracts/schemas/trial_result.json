@@ -92,6 +92,11 @@
       },
       "description": "Fingerprints of encoders used (S6)"
     },
+    "label_thresholds": {
+      "description": "Validation F1 thresholds in task.classes order",
+      "type": "array",
+      "items": { "type": "number", "minimum": 0, "maximum": 1 }
+    },
     "cv_metrics": {
       "oneOf": [
         {

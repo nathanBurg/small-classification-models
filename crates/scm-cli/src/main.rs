@@ -314,7 +314,7 @@ enum DatasetCommands {
         #[arg(long, default_value = "scm-dataset")]
         out: String,
 
-        /// auto, classification, regression, similarity, quality-scoring, or segmentation
+        /// auto, classification, multilabel, regression, similarity, quality-scoring, or segmentation
         #[arg(long, default_value = "auto")]
         task: String,
 

@@ -746,6 +746,7 @@ fn prototype(
 
 fn pack(labels: Vec<String>, scores: Vec<Vec<f64>>, probabilities: Option<Vec<Vec<f64>>>) -> Result<PredictionBatch, Error> {
     Ok(PredictionBatch {
+        label_sets: Vec::new(),
         labels,
         scores,
         probabilities,

@@ -14,6 +14,7 @@ pub mod segment;
 pub use anomaly::anomaly_metrics;
 pub use classify::classification_metrics;
 pub use classify::macro_f1_labels;
+pub use classify::multilabel_metrics;
 pub use rank::ndcg_scores;
 pub use rank::ranking_metrics;
 pub use regress::regression_metrics;
