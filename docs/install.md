@@ -92,8 +92,9 @@ license files `LICENSE`, `licenses/THIRD_PARTY_NOTICES.md`,
 Pushing a tag matching the workspace version (`v<version>`) to the public
 repository builds and smoke-tests each native binary, attaches the three
 archives and combined checksums to the GitHub release, and publishes the
-container image. A manual Release workflow run only builds and tests the
-binary artifacts.
+container image. A manual Release workflow run builds and tests the
+binary artifacts and builds the container image for both architectures, without
+publishing anything.
 
 ## Container image
 

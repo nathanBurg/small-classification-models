@@ -72,6 +72,63 @@ copy_context() (
 copy_context .
 
 printf '%s\n' Cargo.toml Cargo.lock rust-toolchain.toml crates/scm-cli/Cargo.toml > "$work/required"
+
+# Resolve declared targets against the checkout before checking the filtered context.
+for manifest in crates/*/Cargo.toml; do
+  crate=${manifest%/*}
+  awk '
+    BEGIN { OFS = "\t" }
+    /^[[:space:]]*\[/ {
+      sub(/#.*/, "")
+      gsub(/[[:space:]]/, "")
+      table = $0
+      target = table ~ /^\[\[(test|bench|example|bin)\]\]$/
+      if (target) kind[++n] = substr(table, 3, length(table) - 4)
+      next
+    }
+    match($0, /^[[:space:]]*(name|path)[[:space:]]*=[[:space:]]*["\047]/) {
+      quote = substr($0, RLENGTH, 1)
+      value = substr($0, RLENGTH + 1)
+      value = substr(value, 1, index(value, quote) - 1)
+      is_name = $0 ~ /^[[:space:]]*name/
+      if (table == "[package]" && is_name) package = value
+      if (target && is_name) names[n] = value
+      if (target && !is_name) paths[n] = value
+    }
+    END {
+      for (i = 1; i <= n; i++) print kind[i], names[i], package, paths[i]
+    }
+  ' "$manifest" > "$work/targets"
+  while IFS="	" read -r kind name package path; do
+    if [ -z "$path" ]; then
+      case $kind in
+        test) dir=tests ;;
+        bench) dir=benches ;;
+        example) dir=examples ;;
+        bin) dir=src/bin ;;
+      esac
+      if [ -f "$crate/$dir/$name.rs" ]; then
+        path=$dir/$name.rs
+      elif [ -f "$crate/$dir/$name/main.rs" ]; then
+        path=$dir/$name/main.rs
+      elif [ "$kind" = bin ] && [ "$name" = "$package" ] && [ -f "$crate/src/main.rs" ]; then
+        path=src/main.rs
+      else
+        echo "docker context: missing $kind target: $crate/$dir/$name.rs or $crate/$dir/$name/main.rs" >&2
+        exit 1
+      fi
+    elif [ ! -f "$crate/$path" ]; then
+      echo "docker context: missing $kind target: $crate/$path" >&2
+      exit 1
+    fi
+    absolute=$(realpath "$crate/$path")
+    case $absolute in
+      "$root"/*) printf '%s\n' "${absolute#"$root"/}" >> "$work/required" ;;
+      *) echo "docker context: target path escapes the repo: $crate/$path" >&2; exit 1 ;;
+    esac
+  done < "$work/targets"
+done
+
 for src in crates/*/src; do
   [ -d "$src" ] || continue
   find "$src" -name '*.rs' \( -type f -o -type l \) > "$work/sources"

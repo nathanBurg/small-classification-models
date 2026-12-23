@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.4 - 2026-12-22
+### Fixed
+- The Docker image build failed in v0.3.3 because the build context left out a declared test file, so v0.3.3 published release binaries but no container image. This release fixes that build.
+
+### Changed
+- The release workflow now builds the Docker image for Linux amd64 and arm64 before publishing the GitHub Release or pushing the image. A manual Release workflow run builds the image for both architectures without publishing it.
+
 ## 0.3.3 - 2026-12-22
 ### Added
 - Multi-label classification (`--task multilabel`) with pipe-delimited label sets across CSV, JSONL, and Parquet. Each label gets its own one-vs-rest binary logistic head over the shared frozen embeddings, with a per-label decision threshold tuned on validation F1 only. Train, evaluate, predict, and serve report micro F1, macro F1, and subset accuracy; predict and serve return `{"labels": [...], "probabilities": {...}}`.
