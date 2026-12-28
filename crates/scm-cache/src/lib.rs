@@ -254,6 +254,11 @@ impl EmbeddingCache {
     }
 
     fn spec_dim(&self) -> Result<Option<usize>, Error> {
+        Ok(self.spec()?.map(|spec| spec.dim as usize))
+    }
+
+    /// Read the recorded encoder spec, checking it against this cache's fingerprint.
+    pub fn spec(&self) -> Result<Option<EncoderSpec>, Error> {
         let path = self.root.join("spec.json");
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
@@ -264,7 +269,7 @@ impl EmbeddingCache {
         if spec.fingerprint().map_err(|err| Error::invalid(err.to_string()))? != self.fingerprint {
             inv!("spec.json fingerprint does not match this cache");
         }
-        Ok(Some(spec.dim as usize))
+        Ok(Some(spec))
     }
 }
 

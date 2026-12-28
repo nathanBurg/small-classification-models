@@ -13,6 +13,9 @@ cd "$(dirname "$0")/.."
 
 cargo fmt --all --check
 scripts/package_release_test.sh
+python3 scripts/install_test.py
+scripts/release_workflow_test.sh
+scripts/docker_context_test.sh
 # Default tests exercise the hash-pinned ONNX Runtime. Keep the all-features
 # build and lint checks for optional backends such as Metal.
 if [[ "${SCM_CI_ORT:-1}" == 0 ]]; then

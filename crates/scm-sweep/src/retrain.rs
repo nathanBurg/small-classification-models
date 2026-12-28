@@ -2,7 +2,7 @@
 
 use super::{
     Labels, class_sample, fit_features,
-    learning_curve::{Point, classification_data, compute_classification, fit},
+    learning_curve::{Point, Refit, classification_data, compute_classification},
     score_fold, transform_rows, write_head,
 };
 use scm_core::{CliError, DatasetSpec, ModelManifest, SweepRef, TaskType};
@@ -20,6 +20,7 @@ pub fn write(table: FeatureTable, source: &ModelManifest, dataset: DatasetSpec, 
     let [encoder] = source.encoders.as_slice() else {
         return Err(failed("refit supports exactly one encoder"));
     };
+    let refit = Refit::new(&source.head)?;
     let labels = table.labels.clone();
     let data = classification_data(table).map_err(|error| failed(error.message))?;
     let Labels::Class { y, names } = &data.labels else { unreachable!() };
@@ -32,7 +33,7 @@ pub fn write(table: FeatureTable, source: &ModelManifest, dataset: DatasetSpec, 
         let features = fit_features(&source.features, &data, rows).map_err(failed)?;
         let (x, width) = transform_rows(&data, rows, features.as_ref()).map_err(failed)?;
         let sample = class_sample(&data, rows, x, width).map_err(failed)?;
-        let head = fit(&source.head, &sample, seed, n_score).map_err(|error| failed(error.message))?;
+        let head = refit.fit(&sample, seed, n_score).map_err(|error| failed(error.message))?;
         Ok::<_, CliError>((head, features))
     };
     let accuracy = |head: &super::Head, rows: &[usize], features: Option<&scm_models::Pipeline>| {

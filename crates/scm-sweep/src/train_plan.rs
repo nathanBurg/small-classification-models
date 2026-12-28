@@ -8,8 +8,8 @@ use std::path::Path;
 use scm_core::{CliError, DatasetSpec, TrainerBackend, TrialResult, content_hash_text};
 use serde_json::json;
 
-use crate::tabular::{Args, err, lift};
-use crate::{Family, Spec, SweepConfig, Task, expand, trial_config, trial_digest};
+use crate::tabular::{Args, app_baseline_names, err, installed, lift, preset_family};
+use crate::{Spec, SweepConfig, Task, expand, trial_config, trial_digest};
 
 const MISMATCH: &str = "sweep plan does not match the recorded plan; refusing to resume";
 
@@ -21,17 +21,17 @@ pub struct TrainPlan {
 
 impl TrainPlan {
     /// Check the saved plan against the source's newly imported version.
-    pub fn resolve(args: &Args<'_>, stage: &Path, dataset: &DatasetSpec) -> Result<Self, CliError> {
+    pub fn resolve(args: &Args<'_>, stage: &Path, dataset: &DatasetSpec, n_rows: usize) -> Result<Self, CliError> {
         let path = stage.join("sweep/plan.txt");
         let recorded = if path.is_file() {
             Some(fs::read_to_string(path).map_err(|error| lift(error.into()))?)
         } else {
             None
         };
-        // Python's zoo depends on its installed extras. Accept any of those
-        // grids on resume. A new Rust run uses the base Python sweep extra.
-        for extras in [&[][..], &["lightgbm"], &["xgboost"], &["lightgbm", "xgboost"]] {
-            let plan = Self::build(args, dataset, extras)?;
+        // Fresh runs use all installed Rust trainers. Older portable plans may
+        // also contain regression kNN and a subset of the optional boosters.
+        for extras in [None, Some(&[][..]), Some(&["lightgbm"]), Some(&["xgboost"]), Some(&["lightgbm", "xgboost"])] {
+            let plan = Self::build(args, dataset, n_rows, extras)?;
             if recorded.as_ref().is_none_or(|text| text.trim() == plan.digest) {
                 return Ok(plan);
             }
@@ -39,65 +39,83 @@ impl TrainPlan {
         Err(err("INVALID_INPUT", MISMATCH).with_hint("Pass a new --out directory"))
     }
 
-    fn build(args: &Args<'_>, dataset: &DatasetSpec, extras: &[&str]) -> Result<Self, CliError> {
+    fn build(args: &Args<'_>, dataset: &DatasetSpec, n_rows: usize, legacy_extras: Option<&[&str]>) -> Result<Self, CliError> {
+        let encoder = scm_core::EncoderFeatureRef {
+            encoder_id: "tabular-passthrough".into(),
+            pooling: scm_core::Pooling::Mean,
+        };
         if dataset.task.task_type == Task::Multilabel {
             let grid: Vec<_> = crate::multilabel::GRID.into_iter().map(Spec::Logreg).collect();
             let ops = crate::multilabel::train_ops();
-            let configs: Vec<_> = grid.iter().map(|spec| trial_config(spec, &ops, Some("tabular-passthrough"))).collect();
-            let digest = content_hash_text(&json!([dataset.task, dataset.version, args.folds, args.seed, args.max_trials, configs]).to_string());
+            let configs: Vec<_> = grid.iter().map(|spec| trial_config(spec, &ops, &encoder)).collect();
+            // Multilabel targets affect logged cuts and CV scores. Keep untargeted plans resumable.
+            let identity = json!([dataset.task, dataset.version, args.folds, args.seed, args.max_trials, configs]);
+            let identity = match args.threshold_target {
+                Some(target) => json!([identity, target.trim()]),
+                None => identity,
+            };
+            let digest = content_hash_text(&identity.to_string());
             return Ok(Self { grid, digest });
         }
-        let classification = dataset.task.task_type == Task::Classification;
-        let families = if classification {
-            &["logreg", "ridge", "knn", "prototype", "rf", "mlp", "svc"][..]
-        } else {
-            &["ridge", "knn", "rf", "mlp"][..]
-        };
-        let names: Vec<_> = families.iter().chain(extras).copied().collect();
-        let config = SweepConfig {
-            // Expand the portable specs, including the regression kNN candidate.
-            task: Task::Classification,
-            families: names
-                .iter()
-                .map(|name| {
-                    if *name == "svc" {
-                        Family::AppBaselineSvc
-                    } else {
-                        Family::default_grid(name).expect("preset family has a grid")
-                    }
-                })
-                .collect(),
-            n_splits: args.folds as usize,
-            max_trials: None,
-            max_minutes: None,
-            time_budget: None,
-            seed: args.seed,
-            folds: None,
-            metric: None,
-        };
+        let task = dataset.task.task_type;
+        let names: Vec<_> = app_baseline_names(task, n_rows)?
+            .iter()
+            .copied()
+            .filter(|&name| match legacy_extras {
+                None => installed(name, task),
+                Some(extras) => !matches!(name, "lightgbm" | "xgboost") || extras.contains(&name),
+            })
+            .collect();
         let memory = args.max_memory.map(crate::tabular::memory_mib).transpose()?;
-        let grid = expand(&config, memory).map_err(lift)?;
-        let encoder = "tabular-passthrough";
+        let cap = args.max_trials.map(|value| value.trim().parse::<usize>().expect("validated trial cap"));
+        let mut grid = Vec::new();
         let mut grids = BTreeMap::new();
         let mut hashes = Vec::new();
-        // These strings and grids are ASCII. serde_json preserves the .0
-        // in Python's floats and sorts object keys via its default Value map.
-        let cap = args.max_trials.map(|value| value.trim().parse::<usize>().expect("validated trial cap"));
-        for (name, spec) in names.iter().zip(&grid) {
-            let mut candidate = trial_config(spec, &[], Some(encoder));
-            candidate.backend = TrainerBackend::Sklearn;
-            if cap.is_none_or(|cap| hashes.len() < cap) {
-                hashes.push(trial_digest(&candidate).map_err(lift)?);
+        for name in &names {
+            let family = preset_family(name, n_rows, args.deep_mlp)?;
+            let config = SweepConfig {
+                // Expand the portable specs, including the regression kNN candidate.
+                task: Task::Classification,
+                families: vec![family],
+                n_splits: args.folds as usize,
+                max_trials: None,
+                max_minutes: None,
+                time_budget: None,
+                seed: args.seed,
+                folds: None,
+                metric: None,
+            };
+            let candidates = expand(&config, memory).map_err(lift)?;
+            let mut space = BTreeMap::<String, Vec<serde_json::Value>>::new();
+            for spec in &candidates {
+                let mut candidate = trial_config(spec, &[], &encoder);
+                candidate.backend = TrainerBackend::Sklearn;
+                if cap.is_none_or(|cap| hashes.len() < cap) {
+                    hashes.push(trial_digest(&candidate).map_err(lift)?);
+                }
+                // Depth one is implicit in the portable trial config. Include it
+                // in the search axis when the plan explores multiple depths.
+                if let Spec::Mlp(_, depth, _, _) = spec {
+                    if candidates.len() > 1 {
+                        candidate.params.insert("hidden_layers".into(), json!(depth));
+                    }
+                }
+                for (key, value) in candidate.params {
+                    let axis = space.entry(key).or_default();
+                    if !axis.contains(&value) {
+                        axis.push(value);
+                    }
+                }
             }
-            let space: BTreeMap<_, _> = candidate.params.into_iter().map(|(key, value)| (key, [value])).collect();
             grids.insert(name, space);
+            grid.extend(candidates);
         }
-        let objectives = if classification { json!({"accuracy": 1.0}) } else { json!({"rmse": -1.0}) };
+        let objectives = if task == Task::Classification { json!({"accuracy": 1.0}) } else { json!({"rmse": -1.0}) };
         let document = json!({
             "backends": {},
             "cv": "cv",
             "dataset_version": dataset.version,
-            "encoders": [{"fingerprint": null, "id": encoder, "pooling": "mean"}],
+            "encoders": [{"fingerprint": null, "id": encoder.encoder_id, "pooling": encoder.pooling}],
             "families": names,
             "features": [[]],
             "grids": grids,

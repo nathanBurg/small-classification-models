@@ -6,10 +6,12 @@ use std::path::Path;
 
 const MAX_BYTES: usize = 1024 * 1024 * 1024;
 
-/// Hyperparameters for a one-hidden-layer MLP.
+/// Hyperparameters for a full-batch ReLU MLP.
 #[derive(Debug, Clone, Copy)]
 pub struct MlpTrainer {
     pub hidden: usize,
+    /// Number of ReLU layers, each of width `hidden`.
+    pub hidden_layers: usize,
     pub epochs: usize,
     pub lr: f64,
     /// Training memory cap in bytes. None uses 1 GiB.
@@ -20,6 +22,7 @@ impl Default for MlpTrainer {
     fn default() -> Self {
         Self {
             hidden: 8,
+            hidden_layers: 1,
             epochs: 30,
             lr: 0.2,
             max_bytes: None,
@@ -37,9 +40,7 @@ pub struct MlpInit {
 /// Fitted head with input and target scaling folded into its affine layers.
 #[derive(Debug)]
 pub struct MlpHead {
-    weights: MlpInit,
-    b1: Vec<f64>,
-    b2: Vec<f64>,
+    layers: Vec<(Vec<f64>, Vec<f64>)>,
     classes: Vec<String>,
     width: usize,
     n_train: usize,
@@ -94,15 +95,14 @@ impl MlpTrainer {
             init,
         )?;
         if k != present.len() {
+            let output = head.layers.last_mut().unwrap();
             let mut weights = vec![0.0; k * self.hidden];
             let mut bias = vec![-1.0e30; k];
             for (i, class) in present.into_iter().enumerate() {
-                weights[class * self.hidden..(class + 1) * self.hidden]
-                    .copy_from_slice(&head.weights.w2[i * self.hidden..(i + 1) * self.hidden]);
-                bias[class] = head.b2[i];
+                weights[class * self.hidden..(class + 1) * self.hidden].copy_from_slice(&output.0[i * self.hidden..(i + 1) * self.hidden]);
+                bias[class] = output.1[i];
             }
-            head.weights.w2 = weights;
-            head.b2 = bias;
+            *output = (weights, bias);
         }
         head.classes.clone_from(&sample.classes);
         head.n_val = u32::try_from(sample.val_y.len()).ok().filter(|n| *n > 0);
@@ -115,11 +115,16 @@ impl MlpTrainer {
         // targets, and a second output layer for absent-class padding.
         let row = 2 * d + 2 * h + k + 1;
         let layers = h.saturating_mul(d + 1).saturating_add(k.saturating_mul(h + 1).saturating_mul(2));
+        // Each additional layer retains its activations and a hidden-to-hidden affine map.
+        let extra_layer = (n * h).saturating_add(h * (h + 1));
+        let extra_headers = 3 * std::mem::size_of::<Vec<f64>>() as u128;
+        let extra_bytes = extra_layer.saturating_mul(8).saturating_add(extra_headers);
         let estimate = n
             .saturating_mul(row)
             .saturating_add(layers)
             .saturating_add(2 * d + k)
-            .saturating_mul(std::mem::size_of::<f64>() as u128);
+            .saturating_mul(std::mem::size_of::<f64>() as u128)
+            .saturating_add(extra_bytes.saturating_mul(self.hidden_layers.saturating_sub(1) as u128));
         let cap = self.max_bytes.unwrap_or(MAX_BYTES);
         if estimate > cap as u128 {
             return Err(invalid(format!(
@@ -140,6 +145,12 @@ impl MlpTrainer {
                 "mlp requires positive hidden, epochs and finite lr, and a nonnegative seed",
             ));
         }
+        if self.hidden_layers == 0 {
+            return Err(invalid("mlp hidden_layers must be positive"));
+        }
+        if init.is_some() && self.hidden_layers != 1 {
+            return Err(invalid("mlp initial weights require one hidden layer"));
+        }
         if n == 0 || d == 0 || d.checked_mul(n) != Some(x.len()) {
             return Err(invalid("x must be [n, width] and y [n]"));
         }
@@ -154,32 +165,39 @@ impl MlpTrainer {
             }
             Targets::Classification(..) => (Vec::new(), 0.0, 1.0),
         };
-        let MlpInit { mut w1, mut w2 } = init.unwrap_or_else(|| {
-            let mut rng = Normal(seed as u64);
-            MlpInit {
-                w1: rng.weights(h, d),
-                w2: rng.weights(k, h),
+        let mut layers = if let Some(MlpInit { w1, w2 }) = init {
+            if w1.len() != h * d || w2.len() != k * h {
+                return Err(invalid("mlp initial weight shape mismatch"));
             }
-        });
-        if w1.len() != h * d || w2.len() != k * h {
-            return Err(invalid("mlp initial weight shape mismatch"));
-        }
-        finite(&w1)?;
-        finite(&w2)?;
-        let mut b1 = vec![0.0; h];
-        let mut b2 = vec![0.0; k];
-        let mut hidden = vec![0.0; n * h];
+            finite(&w1)?;
+            finite(&w2)?;
+            vec![(w1, vec![0.0; h]), (w2, vec![0.0; k])]
+        } else {
+            let mut rng = Normal(seed as u64);
+            let mut inputs = d;
+            std::iter::repeat_n(h, self.hidden_layers)
+                .chain([k])
+                .map(|outputs| {
+                    let weights = rng.weights(outputs, inputs);
+                    inputs = outputs;
+                    (weights, vec![0.0; outputs])
+                })
+                .collect()
+        };
+        let mut hidden = vec![vec![0.0; n * h]; self.hidden_layers];
         let mut residual = vec![0.0; n * k];
-        let mut backward = vec![0.0; n * h];
         let step = self.lr / n as f64;
         for _ in 0..self.epochs {
-            for (row, act) in x.chunks_exact(d).zip(hidden.chunks_exact_mut(h)) {
-                affine(row, &w1, &b1, act);
-                finite(act)?;
-                act.iter_mut().for_each(|v| *v = v.max(0.0));
+            let mut input = x.as_slice();
+            for ((w, b), act) in layers.iter().zip(&mut hidden) {
+                for (row, out) in input.chunks_exact(input.len() / n).zip(act.chunks_exact_mut(h)) {
+                    relu(row, w, b, out)?;
+                }
+                input = act;
             }
-            for (i, (act, out)) in hidden.chunks_exact(h).zip(residual.chunks_exact_mut(k)).enumerate() {
-                affine(act, &w2, &b2, out);
+            let (w, b) = layers.last().unwrap();
+            for (i, (act, out)) in input.chunks_exact(h).zip(residual.chunks_exact_mut(k)).enumerate() {
+                affine(act, w, b, out);
                 finite(out)?;
                 match targets {
                     Targets::Classification(y, ..) => {
@@ -190,36 +208,39 @@ impl MlpTrainer {
                 }
                 out.iter_mut().for_each(|v| *v *= step);
             }
-            update(&mut w2, &mut b2, &hidden, &residual, h);
-            // NumPy backpropagates through the weights after the output update.
-            for ((res, act), back) in residual
-                .chunks_exact(k)
-                .zip(hidden.chunks_exact(h))
-                .zip(backward.chunks_exact_mut(h))
-            {
-                for (j, value) in back.iter_mut().enumerate() {
-                    *value = res.iter().zip(w2.iter().skip(j).step_by(h)).map(|(r, w)| r * w).sum::<f64>() * f64::from(act[j] > 0.0);
+            let mut grad = residual.as_slice();
+            for ((w, b), act) in layers[1..].iter_mut().zip(&mut hidden).rev() {
+                update(w, b, act, grad, h);
+                // NumPy backpropagates through the updated weights. Reuse each
+                // activation buffer for its gradient after consuming its ReLU mask.
+                for (res, row) in grad.chunks_exact(b.len()).zip(act.chunks_exact_mut(h)) {
+                    for (j, value) in row.iter_mut().enumerate() {
+                        *value = res.iter().zip(w.iter().skip(j).step_by(h)).map(|(r, w)| r * w).sum::<f64>() * f64::from(*value > 0.0);
+                    }
                 }
+                grad = act;
             }
-            update(&mut w1, &mut b1, &x, &backward, d);
+            let (w, b) = &mut layers[0];
+            update(w, b, &x, grad, d);
         }
-        for (weights, bias) in w1.chunks_exact_mut(d).zip(&mut b1) {
+        let (w1, b1) = &mut layers[0];
+        for (weights, bias) in w1.chunks_exact_mut(d).zip(b1) {
             for (w, s) in weights.iter_mut().zip(&spread) {
                 *w /= s;
             }
             *bias -= dot(weights, &center);
         }
         if matches!(targets, Targets::Regression(_)) {
+            let (w2, b2) = layers.last_mut().unwrap();
             w2.iter_mut().for_each(|w| *w *= y_spread);
             b2[0] = b2[0] * y_spread + y_center;
         }
-        for values in [&w1, &b1, &w2, &b2] {
-            finite(values)?;
+        for (weights, bias) in &layers {
+            finite(weights)?;
+            finite(bias)?;
         }
         Ok(MlpHead {
-            weights: MlpInit { w1, w2 },
-            b1,
-            b2,
+            layers,
             classes: Vec::new(),
             width: d,
             n_train: n,
@@ -276,6 +297,13 @@ fn affine(row: &[f64], w: &[f64], b: &[f64], out: &mut [f64]) {
     }
 }
 
+fn relu(row: &[f64], w: &[f64], b: &[f64], out: &mut [f64]) -> Result<(), Error> {
+    affine(row, w, b, out);
+    finite(out)?;
+    out.iter_mut().for_each(|v| *v = v.max(0.0));
+    Ok(())
+}
+
 fn update(w: &mut [f64], b: &mut [f64], x: &[f64], grad: &[f64], d: usize) {
     let outputs = b.len();
     for (i, weights) in w.chunks_exact_mut(d).enumerate() {
@@ -316,35 +344,37 @@ impl Normal {
 impl MlpHead {
     /// Hidden and output widths of the exported layers.
     pub fn tensor_dimensions(&self) -> (usize, usize) {
-        (self.b1.len(), self.b2.len())
+        (self.layers[0].1.len(), self.layers.last().unwrap().1.len())
+    }
+
+    /// Output width of each affine layer, in forward order.
+    pub fn layer_widths(&self) -> impl Iterator<Item = usize> + '_ {
+        self.layers.iter().map(|(_, bias)| bias.len())
     }
 
     /// Predict class labels and probabilities, or scalar regression scores.
     pub fn predict(&self, x: &[f64], width: usize) -> Result<PredictionBatch, Error> {
-        if width != self.width || x.is_empty() || x.len() % width != 0 || !bounded(x.len() / width, self.b2.len()) {
+        if width != self.width || x.is_empty() || x.len() % width != 0 || !bounded(x.len() / width, self.tensor_dimensions().1) {
             return Err(invalid("invalid or oversized mlp prediction shape"));
         }
         finite(x)?;
-        score(x, width, (&self.weights.w1, &self.b1), (&self.weights.w2, &self.b2), &self.classes)
+        score(x, width, &self.layers, &self.classes)
     }
 }
 
-pub(crate) fn score(
-    x: &[f64],
-    width: usize,
-    first: (&[f64], &[f64]),
-    second: (&[f64], &[f64]),
-    classes: &[String],
-) -> Result<PredictionBatch, Error> {
-    let mut hidden = vec![0.0; first.1.len()];
+pub(crate) fn score(x: &[f64], width: usize, layers: &[(Vec<f64>, Vec<f64>)], classes: &[String]) -> Result<PredictionBatch, Error> {
+    let ((weight, bias), layers) = layers.split_last().unwrap();
+    let mut hidden: Vec<_> = layers.iter().map(|(_, b)| vec![0.0; b.len()]).collect();
     let mut scores = Vec::new();
     let mut labels = Vec::new();
     for row in x.chunks_exact(width) {
-        affine(row, first.0, first.1, &mut hidden);
-        finite(&hidden)?;
-        hidden.iter_mut().for_each(|v| *v = v.max(0.0));
-        let mut out = vec![0.0; second.1.len()];
-        affine(&hidden, second.0, second.1, &mut out);
+        let mut input = row;
+        for ((w, b), act) in layers.iter().zip(&mut hidden) {
+            relu(input, w, b, act)?;
+            input = act;
+        }
+        let mut out = vec![0.0; bias.len()];
+        affine(input, weight, bias, &mut out);
         finite(&out)?;
         if !classes.is_empty() {
             labels.push(classes[linear::argmax(&out)].clone());
@@ -378,11 +408,15 @@ pub fn write_mlp_sweep_artifact(
     use serde_json::json;
     let regression = head.classes.is_empty();
     let link = if regression { "identity" } else { "softmax" };
-    let mut params = HashMap::from([("activations".into(), json!(["relu"])), ("output_link".into(), json!(link))]);
+    let mut params = HashMap::from([
+        ("activations".into(), json!(vec!["relu"; head.trainer.hidden_layers])),
+        ("output_link".into(), json!(link)),
+    ]);
     let defaults = MlpTrainer::default();
     let trainer = head.trainer;
     for (key, actual, default) in [
         ("hidden", json!(trainer.hidden), json!(defaults.hidden)),
+        ("hidden_layers", json!(trainer.hidden_layers), json!(defaults.hidden_layers)),
         ("epochs", json!(trainer.epochs), json!(defaults.epochs)),
         ("lr", json!(trainer.lr), json!(defaults.lr)),
     ] {
@@ -407,14 +441,16 @@ pub fn write_mlp_sweep_artifact(
         HashMap::new(),
         primary,
     );
-    let h = head.b1.len();
-    let k = head.b2.len();
-    let tensors = [
-        ("layers.0.weight", "F64", vec![h, head.width], train::le_f64(&head.weights.w1)),
-        ("layers.0.bias", "F64", vec![h], train::le_f64(&head.b1)),
-        ("layers.1.weight", "F64", vec![k, h], train::le_f64(&head.weights.w2)),
-        ("layers.1.bias", "F64", vec![k], train::le_f64(&head.b2)),
-    ];
+    let names: Vec<_> = (0..head.layers.len())
+        .map(|i| (format!("layers.{i}.weight"), format!("layers.{i}.bias")))
+        .collect();
+    let mut tensors = Vec::new();
+    let mut inputs = head.width;
+    for ((w, b), (weight, bias)) in head.layers.iter().zip(&names) {
+        tensors.push((weight.as_str(), "F64", vec![b.len(), inputs], train::le_f64(w)));
+        tensors.push((bias.as_str(), "F64", vec![b.len()], train::le_f64(b)));
+        inputs = b.len();
+    }
     train::commit_sweep(dir, stamp, manifest, &tensors, features, task, pair_width)
 }
 
@@ -425,5 +461,22 @@ mod tests {
     #[test]
     fn realistic_training_shape_fits_default_cap() {
         MlpTrainer::default().check_memory(20_000, 768, 10).unwrap();
+    }
+
+    #[test]
+    fn depth_counts_hidden_weights_and_batch_activations() {
+        let trainer = MlpTrainer {
+            max_bytes: Some(1120),
+            ..Default::default()
+        };
+        trainer.check_memory(2, 4, 2).unwrap();
+        for cap in [1120 + 8 * 72, 1120 + 8 * 16] {
+            let deep = MlpTrainer {
+                hidden_layers: 2,
+                max_bytes: Some(cap),
+                ..trainer
+            };
+            assert!(deep.check_memory(2, 4, 2).is_err());
+        }
     }
 }

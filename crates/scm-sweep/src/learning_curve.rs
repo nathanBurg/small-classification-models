@@ -27,6 +27,7 @@ pub fn compute(table: FeatureTable, manifest: &ModelManifest, counts: &[i64], se
 }
 
 pub(crate) fn compute_classification(data: &Dataset, manifest: &ModelManifest, counts: &[i64], seed: u64) -> Result<Vec<Point>, CliError> {
+    let refit = Refit::new(&manifest.head)?;
     let Labels::Class { y, .. } = &data.labels else { unreachable!() };
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for (row, &code) in y.iter().enumerate() {
@@ -51,7 +52,7 @@ pub(crate) fn compute_classification(data: &Dataset, manifest: &ModelManifest, c
         let features = fit_features(&manifest.features, data, &train).map_err(invalid)?;
         let (x, width) = transform_rows(data, &train, features.as_ref()).map_err(input_error)?;
         let sample = class_sample(data, &train, x, width).map_err(input_error)?;
-        let head = fit(&manifest.head, &sample, seed, holdout.len())?;
+        let head = refit.fit(&sample, seed, holdout.len())?;
         let metrics = score_fold(&head, data, &holdout, (TaskType::Classification, "accuracy"), features.as_ref()).map_err(input_error)?;
         points.push(Point { n, metric: metrics["accuracy"] });
     }
@@ -78,7 +79,7 @@ pub(crate) fn classification_data(table: FeatureTable) -> Result<Dataset, CliErr
     })
 }
 
-pub(crate) fn fit(config: &HeadConfig, sample: &Sample, seed: u64, holdout_len: usize) -> Result<Head, CliError> {
+fn fit_other(config: &HeadConfig, sample: &Sample, seed: u64, holdout_len: usize) -> Result<Head, CliError> {
     if config.params.contains_key("random_state") {
         return Err(invalid("random_state is set from seed"));
     }
@@ -110,7 +111,7 @@ pub(crate) fn fit(config: &HeadConfig, sample: &Sample, seed: u64, holdout_len: 
                 -1 => scm_models::LIBSVM_MAX_ITER,
                 n => usize::try_from(n).map_err(|_| invalid("invalid svc max_iter"))?,
             },
-            probability: p.get("probability", false)?,
+            probability: p.get("probability", config.kernel_svm_tensors.as_ref().is_some_and(|t| t.prob_a.is_some() && t.prob_b.is_some()))?,
         }
         .fit(sample, seed)
         .map(Head::Svc),
@@ -178,23 +179,89 @@ pub(crate) fn fit(config: &HeadConfig, sample: &Sample, seed: u64, holdout_len: 
         }
         .fit(sample, seed)
         .map(|head| Head::Gbdt(head, "xgboost")),
-        "mlp" => {
-            let unknown = config.params.keys().filter(|key| !matches!(key.as_str(), "hidden" | "epochs" | "lr" | "classes" | "task")).min();
-            if let Some(key) = unknown {
-                return Err(invalid(format!("unknown mlp parameter '{key}'")));
-            }
-            MlpTrainer {
-                hidden: p.get("hidden", 8)?,
-                epochs: p.get("epochs", 30)?,
-                lr: p.get("lr", 0.2)?,
-                max_bytes: None,
-            }
-            .fit(sample, seed)
-            .map(Head::Mlp)
-        }
         family => return Err(CliError::not_implemented(&format!("learning-curve training for {family}"))),
     };
     head.map_err(|err| input_error(model(err)))
+}
+
+/// Reject malformed saved MLP settings before dataset import or cache lookup.
+pub fn validate_refit(manifest: &ModelManifest) -> Result<(), CliError> {
+    if manifest.task.task_type == TaskType::Classification {
+        Refit::new(&manifest.head)?;
+    }
+    Ok(())
+}
+
+pub(crate) enum Refit<'a> {
+    Mlp(MlpTrainer),
+    Other(&'a HeadConfig),
+}
+
+impl<'a> Refit<'a> {
+    pub(crate) fn new(config: &'a HeadConfig) -> Result<Self, CliError> {
+        if config.family == "mlp" {
+            let p = Params(config);
+            let unknown = config
+                .params
+                .keys()
+                .filter(|key| !matches!(key.as_str(), "hidden" | "hidden_layers" | "epochs" | "lr" | "classes" | "task" | "activations" | "output_link"))
+                .min();
+            if let Some(key) = unknown {
+                return Err(invalid(format!("unknown mlp parameter '{key}'")));
+            }
+            let defaults = MlpTrainer::default();
+            let hidden_layers = p.get("hidden_layers", defaults.hidden_layers)?;
+            if hidden_layers == 0 {
+                return Err(invalid("mlp hidden_layers must be positive"));
+            }
+            if let Some(activations) = config.params.get("activations") {
+                if !activations.as_array().is_some_and(|a| a.len() == hidden_layers && a.iter().all(|v| v == "relu")) {
+                    return Err(invalid(if hidden_layers == 1 {
+                        "mlp activations must be [relu]"
+                    } else {
+                        "mlp requires one relu activation per hidden layer"
+                    }));
+                }
+            }
+            if config.params.get("output_link").is_some_and(|v| v != "softmax") {
+                return Err(invalid("mlp output_link must be softmax for classification"));
+            }
+            if config.params.get("task").is_some_and(|v| v != "classification") {
+                return Err(invalid("mlp task must be classification"));
+            }
+            if let Some(classes) = config.params.get("classes") {
+                if !classes.as_array().is_some_and(|names| !names.is_empty() && names.iter().all(Value::is_string)) {
+                    return Err(invalid("mlp classes must be a non-empty array of strings"));
+                }
+            }
+            let trainer = MlpTrainer {
+                hidden_layers,
+                hidden: p.get("hidden", defaults.hidden)?,
+                epochs: p.get("epochs", defaults.epochs)?,
+                lr: p.get("lr", defaults.lr)?,
+                ..defaults
+            };
+            if trainer.hidden == 0 {
+                return Err(invalid("mlp hidden must be positive"));
+            }
+            if trainer.epochs == 0 {
+                return Err(invalid("mlp epochs must be positive"));
+            }
+            if trainer.lr <= 0.0 || !trainer.lr.is_finite() {
+                return Err(invalid("mlp lr must be finite and positive"));
+            }
+            Ok(Self::Mlp(trainer))
+        } else {
+            Ok(Self::Other(config))
+        }
+    }
+
+    pub(crate) fn fit(&self, sample: &Sample, seed: u64, holdout_len: usize) -> Result<Head, CliError> {
+        match self {
+            Self::Mlp(trainer) => trainer.fit(sample, seed as i64).map(Head::Mlp).map_err(|err| CliError::new("TRAIN_FAILED", err.to_string())),
+            Self::Other(config) => fit_other(config, sample, seed, holdout_len),
+        }
+    }
 }
 
 struct Params<'a>(&'a HeadConfig);
@@ -217,4 +284,32 @@ fn input_error(error: scm_core::Error) -> CliError {
 
 fn invalid(message: impl Into<String>) -> CliError {
     CliError::new("INVALID_INPUT", message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn refit_recognizes_svc_calibration_tensors() {
+        let config = serde_json::from_value(json!({
+            "family": "svc", "layout": "kernel_svm", "params": {"kernel": "linear"},
+            "kernel_svm_tensors": {"prob_a": "prob_a", "prob_b": "prob_b"},
+            "file": "head.safetensors", "sha256": "0".repeat(64)
+        }))
+        .unwrap();
+        let sample = Sample {
+            x: vec![-2.0, -1.0, 1.0, 2.0],
+            width: 1,
+            y: vec![0, 0, 1, 1],
+            classes: vec!["ash".into(), "oak".into()],
+            val_x: vec![],
+            val_y: vec![],
+        };
+        let Head::Svc(head) = Refit::new(&config).unwrap().fit(&sample, 0, 0).unwrap() else {
+            unreachable!()
+        };
+        assert!(head.predict_with_probabilities(&sample.x, 1).unwrap().1.is_some());
+    }
 }

@@ -27,6 +27,7 @@ pub fn run(args: &Args, json_mode: bool) -> Result<Value, CliError> {
         "Pass a directory that contains manifest.json",
     )?;
     let manifest = scm_models::verify_artifact(&args.model).map_err(crate::predict::model_err)?;
+    scm_sweep::learning_curve::validate_refit(&manifest)?;
     if manifest.task.task_type == scm_core::TaskType::Segmentation {
         return Err(CliError::not_implemented(
             "learning-curve for segmentation models",
@@ -100,6 +101,13 @@ pub(crate) fn default_cache_root(
     if let Some(out) = fallback.filter(|_| !root.is_dir()) {
         root = out.join(name);
     }
+    resolve_fingerprint_root(root, fingerprint)
+}
+
+pub(crate) fn resolve_fingerprint_root(
+    root: PathBuf,
+    fingerprint: &str,
+) -> Result<PathBuf, CliError> {
     if root.join(fingerprint).is_dir() {
         return Ok(root);
     }

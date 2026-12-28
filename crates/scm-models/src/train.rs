@@ -18,6 +18,7 @@
 
 use crate::binding;
 use crate::error::{Error, invalid};
+use ndarray::{ArrayView2, ArrayViewMut2, linalg::general_mat_mul, s};
 use scm_core::{
     DatasetRef, EncoderRef, HeadConfig, InferenceConfig, MetricsBlock, ModelManifest, PerformanceBlock, Pooling, ProducerInfo, TaskSpec,
     TaskType,
@@ -25,10 +26,13 @@ use scm_core::{
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
+use std::thread;
 
 const MAX_ITER: usize = 100;
 const TOL: f64 = 1e-4;
 const HISTORY: usize = 8;
+const BLOCK_ROWS: usize = 256;
+const PARALLEL_WORK: usize = 2_000_000;
 const NEWTON_BYTES: usize = 8 * 1024 * 1024;
 const MAX_BUFFER: usize = 64 * 1024 * 1024;
 /// Python `ABSENT_CLASS_DECISION`, stored as float32.
@@ -1220,44 +1224,42 @@ fn score_val(
 fn lbfgs(x: &[f64], y: &[usize], n: usize, d: usize, rows: usize, c: f64) -> Result<(Vec<f32>, Vec<f32>, usize), Error> {
     let dof = d + 1;
     let m = rows * dof;
-    let lam = 1.0 / (c * n as f64);
-    let mut peak = 0usize;
-    let mut w = buf(m, &mut peak)?;
-    let (mut loss, mut grad) = loss_grad(x, y, n, d, rows, &w, lam, &mut peak)?;
+    let mut objective = LogregObjective::new(x, y, d, rows, 1.0 / (c * n as f64))?;
+    let mut w = vec![0.; m];
+    let (mut loss, mut grad) = objective.loss_grad(&w)?;
     let mut steps: Vec<Vec<f64>> = Vec::new();
     let mut deltas: Vec<Vec<f64>> = Vec::new();
-    let mut rho = Vec::new();
+    let mut rho = Vec::with_capacity(HISTORY);
+    // Count solver-owned numeric buffers. GEMM packing is private to the backend.
+    let scratch = objective.scratch_bytes() + rho.capacity() * 8;
+    let mut peak = scratch + 2 * m * 8;
     for _ in 0..MAX_ITER {
         if grad.iter().fold(0.0_f64, |best, value| best.max(value.abs())) < TOL {
             break;
         }
-        let mut dir = lbfgs_dir(&grad, &steps, &deltas, &rho, &mut peak)?;
+        let mut dir = lbfgs_dir(&grad, &steps, &deltas, &rho);
         if dot(&grad, &dir) >= 0.0 {
             for (slot, value) in dir.iter_mut().zip(&grad) {
                 *slot = -value;
             }
         }
         let slope = dot(&grad, &dir);
-        let step = armijo(x, y, n, d, rows, &w, &dir, loss, slope, lam, &mut peak)?;
-        if step == 0.0 {
+        // At line search: w, grad, direction, trial weights and trial gradient.
+        peak = peak.max(scratch + (5 + steps.len() * 2) * m * 8);
+        let Some((step, next_loss, next_grad)) = armijo(&mut objective, &w, &dir, loss, slope)? else {
             break;
-        }
-        let mut change = buf(m, &mut peak)?;
-        for (slot, direction) in change.iter_mut().zip(&dir) {
-            *slot = step * direction;
-        }
-        for (weight, delta) in w.iter_mut().zip(&change) {
-            *weight += delta;
+        };
+        for (weight, change) in w.iter_mut().zip(&mut dir) {
+            *change *= step;
+            *weight += *change;
             if !weight.is_finite() {
                 return Err(Error::NonFinite("non-finite input"));
             }
         }
-        let (next_loss, next_grad) = loss_grad(x, y, n, d, rows, &w, lam, &mut peak)?;
-        let mut y_step = buf(m, &mut peak)?;
-        for (slot, (next, prev)) in y_step.iter_mut().zip(next_grad.iter().zip(&grad)) {
-            *slot = next - prev;
+        for (prev, next) in grad.iter_mut().zip(&next_grad) {
+            *prev = next - *prev;
         }
-        let curvature = dot(&y_step, &change);
+        let curvature = dot(&grad, &dir);
         if curvature > 1e-12 {
             if steps.len() == HISTORY {
                 steps.remove(0);
@@ -1265,11 +1267,9 @@ fn lbfgs(x: &[f64], y: &[usize], n: usize, d: usize, rows: usize, c: f64) -> Res
                 rho.remove(0);
             }
             rho.push(1.0 / curvature);
-            steps.push(change);
-            deltas.push(y_step);
+            steps.push(dir);
+            deltas.push(grad);
         }
-        let live = (6 + steps.len() * 2) * m * 8 + n * rows * 8;
-        peak = peak.max(live);
         loss = next_loss;
         grad = next_grad;
     }
@@ -1277,18 +1277,8 @@ fn lbfgs(x: &[f64], y: &[usize], n: usize, d: usize, rows: usize, c: f64) -> Res
     Ok((coef, intercept, peak))
 }
 
-fn buf(n: usize, peak: &mut usize) -> Result<Vec<f64>, Error> {
-    let bytes = n.saturating_mul(std::mem::size_of::<f64>());
-    if bytes > MAX_BUFFER {
-        return Err(invalid("solver buffer exceeded the dense-Hessian cap"));
-    }
-    *peak = (*peak).max(bytes);
-    Ok(vec![0.0; n])
-}
-
-fn lbfgs_dir(grad: &[f64], steps: &[Vec<f64>], deltas: &[Vec<f64>], rho: &[f64], peak: &mut usize) -> Result<Vec<f64>, Error> {
+fn lbfgs_dir(grad: &[f64], steps: &[Vec<f64>], deltas: &[Vec<f64>], rho: &[f64]) -> Vec<f64> {
     let mut q = grad.to_vec();
-    *peak = (*peak).max(q.len().saturating_mul(8));
     let h = steps.len();
     let mut alpha = vec![0.0; h];
     for i in (0..h).rev() {
@@ -1311,112 +1301,203 @@ fn lbfgs_dir(grad: &[f64], steps: &[Vec<f64>], deltas: &[Vec<f64>], rho: &[f64],
     for slot in &mut q {
         *slot = -*slot;
     }
-    Ok(q)
+    q
 }
 
-#[allow(clippy::too_many_arguments)]
 fn armijo(
-    x: &[f64],
-    y: &[usize],
-    n: usize,
-    d: usize,
-    rows: usize,
+    objective: &mut LogregObjective<'_>,
     w: &[f64],
     dir: &[f64],
     loss: f64,
     slope: f64,
-    lam: f64,
-    peak: &mut usize,
-) -> Result<f64, Error> {
+) -> Result<Option<(f64, f64, Vec<f64>)>, Error> {
+    let mut trial = vec![0.; w.len()];
     let mut step = 1.0;
     for _ in 0..24 {
-        let mut trial = buf(w.len(), peak)?;
         for (slot, (weight, direction)) in trial.iter_mut().zip(w.iter().zip(dir)) {
             *slot = weight + step * direction;
         }
-        let accept = match loss_grad(x, y, n, d, rows, &trial, lam, peak) {
-            Ok((value, _)) => value.is_finite() && value <= loss + 1e-4 * step * slope,
-            Err(Error::NonFinite(_)) => false,
-            Err(err) => return Err(err),
-        };
-        if accept {
-            return Ok(step);
+        let bound = loss + 1e-4 * step * slope;
+        let try_gradient = step == 1.0
+            || match objective.loss_only(&trial) {
+                Ok(value) => value <= bound,
+                Err(Error::NonFinite(_)) => false,
+                Err(err) => return Err(err),
+            };
+        if try_gradient {
+            match objective.loss_grad(&trial) {
+                Ok((value, grad)) if value <= bound => return Ok(Some((step, value, grad))),
+                Ok(_) | Err(Error::NonFinite(_)) => {}
+                Err(err) => return Err(err),
+            }
         }
         step *= 0.5;
     }
-    Ok(0.0)
+    Ok(None)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn loss_grad(
-    x: &[f64],
-    y: &[usize],
-    n: usize,
-    d: usize,
+struct LogregObjective<'a> {
+    chunks: Vec<LossChunk<'a>>,
     rows: usize,
-    w: &[f64],
+    d: usize,
+    n: f64,
     lam: f64,
-    peak: &mut usize,
-) -> Result<(f64, Vec<f64>), Error> {
-    let dof = d + 1;
-    let mut grad = buf(rows * dof, peak)?;
-    let mut loss = 0.0;
-    let scale = n as f64;
-    if rows == 1 {
-        for i in 0..n {
-            let row = &x[i * d..(i + 1) * d];
-            let z = logit(row, &w[..dof]);
-            let p = sigmoid(z);
-            let diff = (p - y[i] as f64) / scale;
-            for j in 0..d {
-                grad[j] += diff * row[j];
-            }
-            grad[d] += diff;
-            loss += softplus(z) - y[i] as f64 * z;
+}
+
+struct LossChunk<'a> {
+    x: &'a [f64],
+    y: &'a [usize],
+    logits: Vec<f64>,
+    grad: Vec<f64>,
+}
+
+fn block_rows(rows: usize) -> usize {
+    // Keep the logit tile within 256 KiB when a single class-score row fits.
+    BLOCK_ROWS.min((256 * 1024 / 8 / rows).max(1))
+}
+
+impl<'a> LogregObjective<'a> {
+    fn new(x: &'a [f64], y: &'a [usize], d: usize, rows: usize, lam: f64) -> Result<Self, Error> {
+        let m = rows.saturating_mul(d + 1);
+        if m > MAX_BUFFER / 8 {
+            return Err(invalid("solver buffer exceeded the dense-Hessian cap"));
         }
-    } else {
-        let mut logits = buf(rows, peak)?;
-        for i in 0..n {
-            let row = &x[i * d..(i + 1) * d];
-            let mut max = f64::NEG_INFINITY;
-            for c in 0..rows {
-                logits[c] = logit(row, &w[c * dof..(c + 1) * dof]);
-                max = max.max(logits[c]);
+        let n = y.len();
+        let block = block_rows(rows).min(n);
+        let work = x.len().saturating_mul(rows);
+        let workers = if work < PARALLEL_WORK {
+            1
+        } else {
+            thread::available_parallelism()
+                .map_or(1, usize::from)
+                .min(work.div_ceil(PARALLEL_WORK))
+                .min(n.div_ceil(block))
+                .min((MAX_BUFFER / 8 / (m + block * rows)).max(1))
+        };
+        let chunk = n.div_ceil(workers);
+        let chunks = x
+            .chunks(chunk * d)
+            .zip(y.chunks(chunk))
+            .map(|(x, y)| LossChunk {
+                x,
+                y,
+                logits: vec![0.; block.min(y.len()) * rows],
+                grad: vec![0.; m],
+            })
+            .collect();
+        Ok(Self {
+            chunks,
+            rows,
+            d,
+            n: n as f64,
+            lam,
+        })
+    }
+
+    fn scratch_bytes(&self) -> usize {
+        self.chunks.iter().map(|c| (c.logits.len() + c.grad.len()) * 8).sum()
+    }
+
+    fn loss_only(&mut self, w: &[f64]) -> Result<f64, Error> {
+        self.evaluate(w, None)
+    }
+
+    fn loss_grad(&mut self, w: &[f64]) -> Result<(f64, Vec<f64>), Error> {
+        let mut grad = vec![0.; w.len()];
+        let loss = self.evaluate(w, Some(&mut grad))?;
+        Ok((loss, grad))
+    }
+
+    fn evaluate(&mut self, w: &[f64], mut grad: Option<&mut [f64]>) -> Result<f64, Error> {
+        let weights = ArrayView2::from_shape((self.rows, self.d + 1), w).unwrap();
+        let with_grad = grad.is_some();
+        let n = self.n;
+        // Join and reduce in input order, independent of worker completion order.
+        let loss = if self.chunks.len() == 1 {
+            self.chunks[0].evaluate(weights, n, with_grad)
+        } else {
+            thread::scope(|scope| {
+                let workers: Vec<_> = self
+                    .chunks
+                    .iter_mut()
+                    .map(|chunk| scope.spawn(move || chunk.evaluate(weights, n, with_grad)))
+                    .collect();
+                workers.into_iter().map(|worker| worker.join().unwrap()).sum()
+            })
+        };
+        if let Some(g) = grad.as_deref_mut() {
+            g.copy_from_slice(&self.chunks[0].grad);
+            for chunk in &self.chunks[1..] {
+                axpy(g, 1., &chunk.grad);
             }
-            let mut sum = 0.0;
-            for slot in &mut logits {
-                let e = (*slot - max).exp();
-                *slot = e;
-                sum += e;
-            }
-            if sum == 0.0 || !sum.is_finite() {
-                return Err(Error::NonFinite("non-finite input"));
-            }
-            loss += max + sum.ln() - logit(row, &w[y[i] * dof..(y[i] + 1) * dof]);
-            for (c, logit_e) in logits.iter().enumerate() {
-                let p = logit_e / sum;
-                let diff = (p - usize::from(y[i] == c) as f64) / scale;
-                let base = c * dof;
-                for j in 0..d {
-                    grad[base + j] += diff * row[j];
+        }
+        let mut penalty = 0.;
+        for (c, row) in w.chunks_exact(self.d + 1).enumerate() {
+            for (j, &value) in row[..self.d].iter().enumerate() {
+                penalty += value * value;
+                if let Some(g) = grad.as_deref_mut() {
+                    g[c * (self.d + 1) + j] += self.lam * value;
                 }
-                grad[base + d] += diff;
             }
         }
-    }
-    loss /= scale;
-    let mut pen = 0.0;
-    for c in 0..rows {
-        for j in 0..d {
-            let slot = c * dof + j;
-            grad[slot] += lam * w[slot];
-            pen += w[slot] * w[slot];
+        let value = loss / n + 0.5 * self.lam * penalty;
+        if !value.is_finite() || grad.is_some_and(|g| g.iter().any(|v| !v.is_finite())) {
+            return Err(Error::NonFinite("non-finite input"));
         }
+        Ok(value)
     }
-    if !loss.is_finite() || grad.iter().any(|value| !value.is_finite()) {
-        return Err(Error::NonFinite("non-finite input"));
+}
+
+impl LossChunk<'_> {
+    fn evaluate(&mut self, weights: ArrayView2<'_, f64>, n: f64, with_grad: bool) -> f64 {
+        let d = weights.ncols() - 1;
+        let rows = weights.nrows();
+        let block = self.logits.len() / rows;
+        let mut loss = 0.;
+        if with_grad {
+            self.grad.fill(0.);
+        }
+        let mut gradient = ArrayViewMut2::from_shape(weights.dim(), &mut self.grad).unwrap();
+        for (x, labels) in self.x.chunks(block * d).zip(self.y.chunks(block)) {
+            let x = ArrayView2::from_shape((labels.len(), d), x).unwrap();
+            let scores = &mut self.logits[..labels.len() * rows];
+            let mut z = ArrayViewMut2::from_shape((labels.len(), rows), &mut *scores).unwrap();
+            general_mat_mul(1., &x, &weights.slice(s![.., ..d]).t(), 0., &mut z);
+            for (row, &label) in scores.chunks_exact_mut(rows).zip(labels) {
+                if rows == 1 {
+                    let z = row[0] + weights[[0, d]];
+                    loss += softplus(z) - label as f64 * z;
+                    if with_grad {
+                        row[0] = (sigmoid(z) - label as f64) / n;
+                        gradient[[0, d]] += row[0];
+                    }
+                } else {
+                    for (z, b) in row.iter_mut().zip(weights.column(d)) {
+                        *z += b;
+                    }
+                    let target = row[label];
+                    let max = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    let mut sum = 0.;
+                    for z in &mut *row {
+                        *z = (*z - max).exp();
+                        sum += *z;
+                    }
+                    loss += (max - target) + sum.ln();
+                    if with_grad {
+                        for (c, z) in row.iter_mut().enumerate() {
+                            *z = (*z / sum - usize::from(c == label) as f64) / n;
+                            gradient[[c, d]] += *z;
+                        }
+                    }
+                }
+            }
+            if with_grad {
+                let residual = ArrayView2::from_shape((labels.len(), rows), &*scores).unwrap();
+                general_mat_mul(1., &residual.t(), &x, 1., &mut gradient.slice_mut(s![.., ..d]));
+            }
+        }
+        loss
     }
-    Ok((loss + 0.5 * lam * pen, grad))
 }
 
 fn pack(w: &[f64], rows: usize, d: usize) -> (Vec<f32>, Vec<f32>) {
@@ -1631,6 +1712,25 @@ fn eliminate(h: &mut [f64], g: &mut [f64]) -> Result<(), Error> {
 fn predict_index(x: &[f64], n: usize, d: usize, coef: &[f32], intercept: &[f32]) -> Vec<usize> {
     let rows = intercept.len();
     let mut out = Vec::with_capacity(n);
+    if x.len().saturating_mul(rows) >= PARALLEL_WORK && coef.len() <= MAX_BUFFER / 8 {
+        let weights: Vec<_> = coef.iter().copied().map(f64::from).collect();
+        let weights = ArrayView2::from_shape((rows, d), &weights).unwrap();
+        let block = block_rows(rows).min(n);
+        let mut scores = vec![0.; block * rows];
+        for chunk in x.chunks(block * d) {
+            let len = chunk.len() / d;
+            let x = ArrayView2::from_shape((len, d), chunk).unwrap();
+            let mut z = ArrayViewMut2::from_shape((len, rows), &mut scores[..len * rows]).unwrap();
+            general_mat_mul(1., &x, &weights.t(), 0., &mut z);
+            for row in scores[..len * rows].chunks_exact_mut(rows) {
+                for (z, &b) in row.iter_mut().zip(intercept) {
+                    *z += f64::from(b);
+                }
+                out.push(if rows == 1 { usize::from(row[0] > 0.) } else { argmax(row) });
+            }
+        }
+        return out;
+    }
     for i in 0..n {
         let mut scores = Vec::with_capacity(rows);
         for c in 0..rows {
@@ -2158,6 +2258,96 @@ mod tests {
         let batch = crate::Model::load(&dir).unwrap().predict(matrix.view()).unwrap();
         assert_ne!(batch.labels[0], "b");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blocked_objective_matches_scalar_loss_and_gradient() {
+        let (n, d) = (8009, 251);
+        let x: Vec<_> = (0..n * d).map(|i| ((i * 37 % 101) as f64 - 50.) / 128.).collect();
+        for rows in [1usize, 3] {
+            let y: Vec<_> = (0..n).map(|i| i % rows.max(2)).collect();
+            let w: Vec<_> = (0..rows * (d + 1)).map(|i| ((i * 7 % 53) as f64 - 26.) / 128.).collect();
+            let lam = 0.3;
+            let mut loss = 0.;
+            let mut grad = vec![0.; w.len()];
+            let mut predictions = Vec::with_capacity(n);
+            for (row, &label) in x.chunks_exact(d).zip(&y) {
+                let z: Vec<_> = w.chunks_exact(d + 1).map(|weights| logit(row, weights)).collect();
+                predictions.push(if rows == 1 { usize::from(z[0] > 0.) } else { argmax(&z) });
+                // Binary softmax has an implicit zero logit for the negative class.
+                let denom = z.iter().map(|v| v.exp()).sum::<f64>() + usize::from(rows == 1) as f64;
+                loss += denom.ln() - if rows == 1 { label as f64 * z[0] } else { z[label] };
+                for (c, g) in grad.chunks_exact_mut(d + 1).enumerate() {
+                    let target = if rows == 1 { label } else { usize::from(c == label) };
+                    let residual = (z[c].exp() / denom - target as f64) / n as f64;
+                    axpy(&mut g[..d], residual, row);
+                    g[d] += residual;
+                }
+            }
+            loss /= n as f64;
+            for (g, weights) in grad.chunks_exact_mut(d + 1).zip(w.chunks_exact(d + 1)) {
+                loss += 0.5 * lam * dot(&weights[..d], &weights[..d]);
+                axpy(&mut g[..d], lam, &weights[..d]);
+            }
+            let (coef, bias) = pack(&w, rows, d);
+            assert_eq!(predict_index(&x, n, d, &coef, &bias), predictions);
+            let mut objective = LogregObjective::new(&x, &y, d, rows, lam).unwrap();
+            let (actual, actual_grad) = objective.loss_grad(&w).unwrap();
+            assert!((actual - loss).abs() < 1e-11);
+            assert_eq!(actual, objective.loss_only(&w).unwrap());
+            for (a, b) in actual_grad.iter().zip(grad) {
+                assert!((a - b).abs() < 1e-12, "{a} vs {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn threaded_fit_is_bit_identical() {
+        let (n, d, k) = (2111, 32, 33);
+        let mut sample = Sample {
+            x: vec![0.; n * d],
+            y: (0..n).map(|i| i % k).collect(),
+            width: d,
+            classes: (0..k).map(|c| c.to_string()).collect(),
+            val_x: vec![],
+            val_y: vec![],
+        };
+        for (row, &class) in sample.x.chunks_exact_mut(d).zip(&sample.y) {
+            if class < d {
+                row[class] = 4.;
+            }
+        }
+        let trainer = LogregTrainer::default();
+        let head = trainer.fit(&sample, 0).unwrap();
+        let again = trainer.fit(&sample, 0).unwrap();
+        assert!(head.train_accuracy > 0.99);
+        let bits = |h: &LinearHead| h.coef.iter().chain(&h.intercept).map(|v| v.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(&head), bits(&again));
+    }
+
+    #[test]
+    fn armijo_backtracks_and_converges_on_scaled_features() {
+        let x = [-100., -100., -100., -100., 100., 100., 100., 100.];
+        let y = [0, 0, 0, 1, 1, 1, 1, 0];
+        let mut objective = LogregObjective::new(&x, &y, 1, 1, 1. / 8.).unwrap();
+        let w = [0., 0.];
+        let (loss, grad) = objective.loss_grad(&w).unwrap();
+        let dir = [-grad[0], -grad[1]];
+        let (step, next, _) = armijo(&mut objective, &w, &dir, loss, dot(&grad, &dir)).unwrap().unwrap();
+        assert!(step < 1. && next < loss);
+        let (coef, bias, _) = lbfgs(&x, &y, 8, 1, 1, 1.).unwrap();
+        let (_, grad) = objective.loss_grad(&[coef[0] as f64, bias[0] as f64]).unwrap();
+        assert!(grad.iter().all(|g| g.abs() < TOL));
+    }
+
+    #[test]
+    fn non_finite_objective_is_rejected() {
+        for rows in [1, 3] {
+            let mut objective = LogregObjective::new(&[f64::MAX], &[0], 1, rows, 1.).unwrap();
+            let w = vec![2.; rows * 2];
+            assert!(matches!(objective.loss_grad(&w), Err(Error::NonFinite(_))));
+            assert!(matches!(objective.loss_only(&w), Err(Error::NonFinite(_))));
+        }
     }
 
     #[test]

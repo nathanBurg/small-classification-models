@@ -82,7 +82,7 @@ fn from_file(
         queries,
         pair_width,
         task,
-        encoder: "precomputed".into(),
+        encoder: None,
         modality: if csv {
             "tabular".into()
         } else {
@@ -120,7 +120,7 @@ fn from_cache(dataset: &Path, task: Option<TaskSpec>) -> Result<Option<FeatureTa
         let cache = scm_cache::EmbeddingCache::open(&root, name).map_err(cache_err)?;
         let found = cache.get_many(&keys).map_err(cache_err)?;
         if found.iter().all(Option::is_some) {
-            hits.push((name.clone(), found));
+            hits.push((cache, found));
         } else if missed.is_none() {
             missed = Some(missing_keys(&keys, &found));
         }
@@ -130,7 +130,7 @@ fn from_cache(dataset: &Path, task: Option<TaskSpec>) -> Result<Option<FeatureTa
             "more than one encoder fingerprint matches this dataset",
         ));
     }
-    let Some((fingerprint, found)) = hits.pop() else {
+    let Some((cache, found)) = hits.pop() else {
         if names.is_empty() {
             return Ok(None);
         }
@@ -141,7 +141,7 @@ fn from_cache(dataset: &Path, task: Option<TaskSpec>) -> Result<Option<FeatureTa
         }
         return Err(invalid(message));
     };
-    cached_table(rows, found, paired, task, dataset, &root, fingerprint).map(Some)
+    cached_table(rows, found, paired, task, dataset, &cache, true).map(Some)
 }
 
 /// Load the cache selected by a model instead of inferring it from the dataset.
@@ -187,15 +187,7 @@ pub fn for_fingerprint(
             root.display()
         )));
     }
-    cached_table(
-        rows,
-        found,
-        paired,
-        Some(task),
-        dataset,
-        root,
-        fingerprint.to_owned(),
-    )
+    cached_table(rows, found, paired, Some(task), dataset, &cache, false)
 }
 
 fn cache_keys(rows: &[Item]) -> Vec<&str> {
@@ -220,9 +212,14 @@ fn cached_table(
     paired: bool,
     task: Option<TaskSpec>,
     dataset: &Path,
-    root: &Path,
-    fingerprint: String,
+    cache: &scm_cache::EmbeddingCache,
+    require_spec: bool,
 ) -> Result<FeatureTable, CliError> {
+    let mut encoder = cache.spec().map_err(cache_err)?;
+    // A sweep needs the cache's encoder. Retrain and learning-curve have it in the source model.
+    if require_spec && encoder.is_none() {
+        return Err(invalid("missing cache: spec.json"));
+    }
     let vectors: Vec<Vec<f32>> = found.into_iter().flatten().collect();
     let mut width = vectors.first().map(Vec::len).unwrap_or(0);
     if width == 0 || vectors.iter().any(|row| row.len() != width) {
@@ -238,14 +235,15 @@ fn cached_table(
         (x, width) = pair_features(left, right, width)?;
     }
     let (labels, queries) = targets(rows);
-    let mut encoder = encoder_name(&root.join(&fingerprint));
     // A cache supplies vectors only, without a raw tabular transform.
-    if encoder == "tabular-passthrough"
+    if encoder
+        .as_ref()
+        .is_some_and(|s| s.name == "tabular-passthrough")
         && task
             .as_ref()
             .is_some_and(|t| t.task_type == TaskType::Multilabel)
     {
-        encoder = "precomputed".into();
+        encoder = None;
     }
     Ok(FeatureTable {
         x,
@@ -255,7 +253,7 @@ fn cached_table(
         pair_width,
         task,
         encoder,
-        fingerprint,
+        fingerprint: cache.fingerprint().into(),
         modality: modality_of(dataset),
     })
 }
@@ -272,6 +270,28 @@ fn targets(rows: Vec<Item>) -> (Vec<String>, Option<Vec<String>>) {
     (rows.into_iter().map(|row| row.label).collect(), queries)
 }
 
+pub(crate) fn label_at(
+    column: &ColumnValues,
+    index: usize,
+    task: TaskType,
+) -> Result<String, CliError> {
+    match column {
+        ColumnValues::Text(values) => {
+            let label = &values[index];
+            if label.is_empty() && task != TaskType::Multilabel {
+                return Err(invalid(format!(
+                    "row {index} {} label is empty",
+                    task.name()
+                )));
+            }
+            Ok(label.clone())
+        }
+        ColumnValues::Float(values) => serde_json::Number::from_f64(values[index])
+            .map(|number| number.to_string())
+            .ok_or_else(|| invalid("item label must be a string or number")),
+    }
+}
+
 fn items(dir: &Path, task: Option<&TaskSpec>, paired: bool) -> Result<Vec<Item>, CliError> {
     let table = scm_data::dataset::read_items_table(dir)?;
     let hashes = table
@@ -286,6 +306,7 @@ fn items(dir: &Path, task: Option<&TaskSpec>, paired: bool) -> Result<Vec<Item>,
         .text_column("group_id")
         .or_else(|| table.text_column(task?.query_column.as_deref()?));
     let meta = table.text_column("meta");
+    let task_type = task.map_or(TaskType::Classification, |spec| spec.task_type);
     let mut items = Vec::new();
     for (index, (id, digest)) in table.item_ids().iter().zip(hashes).enumerate() {
         if excluded.contains(id) {
@@ -297,13 +318,7 @@ fn items(dir: &Path, task: Option<&TaskSpec>, paired: bool) -> Result<Vec<Item>,
                 "item {id:?} content_sha256 must be 64 hex characters"
             )));
         }
-        let label = match labels {
-            ColumnValues::Text(values) => Some(values[index].clone()),
-            ColumnValues::Float(values) => {
-                serde_json::Number::from_f64(values[index]).map(|number| number.to_string())
-            }
-        }
-        .ok_or_else(|| invalid("item label must be a string or number"))?;
+        let label = label_at(labels, index, task_type)?;
         let sides = if paired {
             let meta: Value = meta
                 .and_then(|values| values.get(index))
@@ -399,16 +414,6 @@ fn missing_keys(keys: &[&str], found: &[Option<Vec<f32>>]) -> Vec<String> {
         .collect()
 }
 
-fn encoder_name(dir: &Path) -> String {
-    let Ok(text) = std::fs::read_to_string(dir.join("spec.json")) else {
-        return "precomputed".into();
-    };
-    serde_json::from_str::<Value>(&text)
-        .ok()
-        .and_then(|value| value.get("name")?.as_str().map(str::to_string))
-        .unwrap_or_else(|| "precomputed".into())
-}
-
 fn modality_of(dir: &Path) -> String {
     let Ok(text) = std::fs::read_to_string(dir.join("dataset.json")) else {
         return "text".into();
@@ -435,4 +440,13 @@ fn cache_err(err: scm_cache::Error) -> CliError {
 
 fn invalid(message: impl Into<String>) -> CliError {
     CliError::new("INVALID_INPUT", message.into())
+}
+
+#[test]
+fn empty_item_label_is_only_valid_for_multilabel() {
+    let labels = ColumnValues::Text(vec![String::new()]);
+    assert_eq!(label_at(&labels, 0, TaskType::Multilabel).unwrap(), "");
+    let err = label_at(&labels, 0, TaskType::Classification).unwrap_err();
+    assert_eq!(err.code, "INVALID_INPUT");
+    assert!(err.message.contains("classification label is empty"));
 }

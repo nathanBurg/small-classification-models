@@ -12,7 +12,7 @@ pub struct Args {
     /// Folder with one subdirectory per class
     dataset_dir: PathBuf,
     /// Output directory (defaults to retrain)
-    #[arg(long)]
+    #[arg(long, value_parser = crate::out_path())]
     out: Option<PathBuf>,
     /// Embedding cache from the original training run
     #[arg(long)]
@@ -47,6 +47,7 @@ pub fn run(args: &Args, json_mode: bool) -> Result<Value, CliError> {
     }
     let model = args.model.canonicalize().map_err(input_error)?;
     let manifest = scm_models::verify_artifact(&model).map_err(crate::predict::model_err)?;
+    scm_sweep::learning_curve::validate_refit(&manifest)?;
     if manifest.task.task_type == TaskType::Segmentation {
         return Err(CliError::not_implemented("retrain for segmentation models"));
     }

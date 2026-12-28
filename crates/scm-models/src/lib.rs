@@ -74,12 +74,19 @@ enum Load {
     Verify,
     Serve,
     Predict,
+    Evaluate,
 }
 
 impl Model {
     pub fn load(dir: &Path) -> Result<Self, Error> {
         publish::restore_dead_backup(dir)?;
         Self::checked(dir, Load::Serve)
+    }
+
+    /// Load a model for evaluation, allowing a single fusion encoder's precomputed vectors.
+    pub fn load_for_evaluate(dir: &Path) -> Result<Self, Error> {
+        publish::restore_dead_backup(dir)?;
+        Self::checked(dir, Load::Evaluate)
     }
 
     /// Load a portable predictor, including patch classifiers for mask prediction.
@@ -103,7 +110,7 @@ impl Model {
             })
         })?;
         let parsed = manifest::load_manifest(&text)?;
-        if mode == Load::Serve && parsed.task.task_type == TaskType::Segmentation {
+        if matches!(mode, Load::Serve | Load::Evaluate) && parsed.task.task_type == TaskType::Segmentation {
             return Err(Error::Unsupported("segmentation is only supported by predict".into()));
         }
         if parsed.task.task_type == TaskType::Multilabel {
@@ -140,7 +147,7 @@ impl Model {
             }
         };
         if serve {
-            refuse_unservable(&parsed)?;
+            refuse_unservable(&parsed, mode)?;
         }
         let head_name = bare_name(&parsed.head.file)?;
         let head_path = dir.join(head_name);
@@ -426,11 +433,11 @@ fn check_family(family: &str, layout: &str) -> Result<(), Error> {
     }
 }
 
-fn refuse_unservable(manifest: &ModelManifest) -> Result<(), Error> {
-    // Concat of published component encoders is scored. An unexpanded `fusion`
-    // shell, or a feature op named fusion, is still not a portable head.
-    let shell = manifest.encoders.iter().any(|enc| enc.name == "fusion") || manifest.features.iter().any(|op| op.op == "fusion");
-    if shell {
+fn refuse_unservable(manifest: &ModelManifest, mode: Load) -> Result<(), Error> {
+    // Evaluate can supply a single fusion encoder's already concatenated vector.
+    let prefused = mode == Load::Evaluate && manifest.encoders.len() == 1;
+    let shell = !prefused && manifest.encoders.iter().any(|enc| enc.name == "fusion");
+    if shell || manifest.features.iter().any(|op| op.op == "fusion") {
         return Err(Error::Unsupported("fusion model is not servable in Rust yet".into()));
     }
     Ok(())

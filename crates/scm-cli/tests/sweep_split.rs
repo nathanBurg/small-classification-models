@@ -7,10 +7,10 @@ mod sweep_schema;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use parquet::file::reader::{FileReader, SerializedFileReader};
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use std::{fmt::Write, fs, path::Path, process::Command};
 
 use scm_core::redact::Redactor;
-use scm_sweep::NamedCv;
+use scm_sweep::{Dataset, Family, Labels, NamedCv, SweepConfig, Sweeper, Task};
 
 fn text(v: &Value) -> &str {
     v.as_str().unwrap()
@@ -62,8 +62,8 @@ fn metrics(got: &Value, want: &Value, abs: f64, rel: f64) {
     }
 }
 
-fn predictions(root: &Path, model: &str, want: &Value) {
-    let args = format!("predict --model {model} --embeddings matrix.npy");
+fn predictions(root: &Path, model: &str, matrix: &str, want: &Value) {
+    let args = format!("predict --model {model} --embeddings {matrix}");
     let prediction = cli(root, &args, 0);
     let rows = array(&prediction["data"]["rows"]);
     assert_eq!(rows.len(), array(want).len());
@@ -116,16 +116,37 @@ fn manifest_cv_matches_python_folds_ridge_and_validation() {
     let ridge = &reference["ridge"];
     assert_eq!(*ops, json!([{"op":"l2_normalize"}]));
     close(&trial["cv_metrics"]["rmse"], &ridge[0], 0.005, 0.0);
-    predictions(root, "out/model", &ridge[1]);
+    predictions(root, "out/model", "matrix.npy", &ridge[1]);
 
+    // Exercise the full regression zoo with 50 training rows and a disjoint holdout.
+    let mut items = String::new();
+    for i in 1..=60 {
+        let row = json!({
+            "id": format!("{i:02}"), "text": format!("item {i}"),
+            "label": i as f64 / 4.0 + 0.5, "split": if i <= 50 { "train" } else { "test" },
+        });
+        writeln!(items, "{row}").unwrap();
+    }
+    fs::write(root.join("zoo-items.jsonl"), items).unwrap();
+    fs::write(
+        root.join("zoo.npy"),
+        include_bytes!("fixtures/oracle/sweep_split_zoo.npy"),
+    )
+    .unwrap();
+    cli(
+        root,
+        "dataset import zoo-items.jsonl --out zoo --task regression --split-column split",
+        0,
+    );
+    cli(root, "dataset split zoo --strategy kfold --k 3 --seed 9", 0);
     let ops = reference["ops"].to_string();
     for mode in ["split", "regular"] {
         let split = if mode == "split" { " --split cv" } else { "" };
         let args = format!(
-            "sweep dataset --out {mode} --embeddings matrix.npy --max-trials 5 --folds 3 --feature-ops {ops} --optimize-for size{split}"
+            "sweep zoo --out {mode} --embeddings zoo.npy --max-trials 5 --folds 3 --feature-ops {ops} --optimize-for size{split}"
         );
         cli(root, &args, 0);
-        let run = &reference["runs"][mode];
+        let run = &reference["zoo_runs"][mode];
         check_trials(&root.join(mode), run, &reference["ops"]);
         let manifest = read(root.join(mode).join("model/manifest.json"));
         assert_eq!(manifest["head"]["family"], "ridge");
@@ -136,7 +157,7 @@ fn manifest_cv_matches_python_folds_ridge_and_validation() {
         for (expected, loaded) in array(&run[1]).iter().zip(array(&run[2])) {
             close(loaded, expected, 1e-5, 0.0);
         }
-        predictions(root, &format!("{mode}/model"), &run[1]);
+        predictions(root, &format!("{mode}/model"), "zoo.npy", &run[1]);
     }
 
     let cases = &reference["validation"];
@@ -305,4 +326,68 @@ fn named_folds_reject_a_different_embedding_table_version() {
         error.message,
         "fold dataset version 'old' does not match table 'new'"
     );
+}
+
+#[test]
+fn explicit_boosters_match_python_on_the_original_twelve_rows() {
+    let reference: Value =
+        serde_json::from_slice(include_bytes!("fixtures/oracle/sweep_split.json")).unwrap();
+    let data = Dataset {
+        x: (1..=12)
+            .flat_map(|i| [i as f64, (i % 3) as f64 + (i % 7) as f64 / 16.0])
+            .collect(),
+        width: 2,
+        labels: Labels::Value((1..=12).map(|i| (i * i) as f64 / 4.0 + 0.5).collect()),
+    };
+    let folds = serde_json::from_value(reference["folds"].clone()).unwrap();
+    let train: Vec<usize> = serde_json::from_value(reference["train"].clone()).unwrap();
+    let test = (0..12).filter(|i| !train.contains(i)).collect();
+    let holdout = (train, test);
+    // Each booster is deterministic. Two identical folds let the explicit sweeper
+    // score the frozen holdout with the same train/test indices as the original CLI run.
+    for (mode, folds, is_holdout) in [
+        ("regular", None, false),
+        ("split", Some(folds), false),
+        ("split", Some(vec![holdout.clone(), holdout]), true),
+    ] {
+        let sweeper = Sweeper::new(SweepConfig {
+            task: Task::Regression,
+            families: vec![
+                Family::Lightgbm {
+                    n_estimators: vec![4],
+                    num_leaves: vec![4],
+                    min_child_samples: vec![1],
+                },
+                Family::Xgboost {
+                    n_estimators: vec![4],
+                    max_depth: vec![3],
+                },
+            ],
+            n_splits: 3,
+            seed: 42,
+            folds,
+            max_trials: None,
+            max_minutes: None,
+            time_budget: None,
+            metric: None,
+        })
+        .with_feature_ops(serde_json::from_value(reference["ops"].clone()).unwrap())
+        .with_full_metrics();
+        let result = sweeper.fit(&data).unwrap();
+        let expected = &array(&reference["runs"][mode][0])[3..];
+        assert_eq!(result.trials.len(), expected.len());
+        for (trial, oracle) in result.trials.iter().zip(expected) {
+            let trial = serde_json::to_value(trial).unwrap();
+            if is_holdout {
+                metrics(&trial["cv_metrics"], &oracle[4], 1e-6, 1e-7);
+            } else {
+                for (field, oracle) in ["cv_metrics", "cv_metrics_std", "cv_metrics_n_folds"]
+                    .into_iter()
+                    .zip(&array(oracle)[1..4])
+                {
+                    metrics(&trial[field], oracle, 1e-6, 1e-7);
+                }
+            }
+        }
+    }
 }

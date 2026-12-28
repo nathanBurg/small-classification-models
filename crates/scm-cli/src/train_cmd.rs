@@ -20,7 +20,7 @@ pub struct Train {
     dataset: String,
     #[arg(long, default_value = "app_baseline")]
     preset: String,
-    #[arg(long)]
+    #[arg(long, value_parser = crate::out_path())]
     out: Option<PathBuf>,
     #[arg(long)]
     stub_encoder: bool,
@@ -38,8 +38,14 @@ pub struct Train {
     time_budget: Option<String>,
     #[arg(long)]
     max_trials: Option<String>,
+    /// Try MLP depths 1, 2, and 3 whenever the preset includes MLP
+    #[arg(long)]
+    deep_mlp: bool,
     #[arg(long, default_value = "auto")]
     task: String,
+    /// Tune out-of-fold thresholds for binary classification or multilabel (`fpr<=0.02` or `precision>=0.9`)
+    #[arg(long)]
+    threshold_target: Option<String>,
     #[arg(long)]
     max_threads: Option<String>,
     #[arg(long)]
@@ -156,6 +162,7 @@ impl Train {
             modality: Some("tabular"),
             time_budget: self.time_budget.as_deref().unwrap_or_default(),
             max_trials: self.max_trials.as_deref(),
+            deep_mlp: self.deep_mlp,
             max_minutes: None,
             cancelled: crate::sweep_cmd::cancelled,
             progress: &progress,
@@ -163,7 +170,7 @@ impl Train {
             max_memory: self.max_memory.as_deref(),
             feature_ops: None,
             objectives: None,
-            threshold_target: None,
+            threshold_target: self.threshold_target.as_deref(),
         };
         scm_sweep::run_train(
             args,
@@ -205,7 +212,6 @@ impl Train {
             marker.as_ref(),
             (self.folds, self.seed, strategy),
         )?;
-        let plan = TrainPlan::resolve(args, stage, &spec)?;
         destination::dataset(out, stage)?;
         if classification && spec.task.classes.as_deref().unwrap_or_default().len() < 2 {
             return Err(
@@ -238,15 +244,17 @@ impl Train {
             refit_rows: recorded.holdout_train,
             holdout_test: recorded.holdout_test,
         };
-        crate::sweep_cmd::checkpoint()?;
         let n = report.data["n_rows"].as_u64().expect("import row count") as usize;
+        let n_train = cv.refit_rows.as_ref().map_or(n, Vec::len);
+        let plan = TrainPlan::resolve(args, stage, &spec, n_train)?;
+        crate::sweep_cmd::checkpoint()?;
         crate::progress::embed(json_mode, job_id, 0, n, "start")?;
-        let (features, encoder, state_files) = encoding::prepare(stage, spec.task, stamp, self)?;
+        let (features, state, state_files) = encoding::prepare(stage, spec.task, stamp, self)?;
         crate::progress::embed(json_mode, job_id, n, n, "done")?;
         Ok(TrainInput {
             features,
             cv,
-            encoder,
+            state,
             state_files,
             warnings: report.warnings,
             plan,

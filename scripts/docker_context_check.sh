@@ -73,61 +73,43 @@ copy_context .
 
 printf '%s\n' Cargo.toml Cargo.lock rust-toolchain.toml crates/scm-cli/Cargo.toml > "$work/required"
 
-# Resolve declared targets against the checkout before checking the filtered context.
-for manifest in crates/*/Cargo.toml; do
-  crate=${manifest%/*}
-  awk '
-    BEGIN { OFS = "\t" }
-    /^[[:space:]]*\[/ {
-      sub(/#.*/, "")
-      gsub(/[[:space:]]/, "")
-      table = $0
-      target = table ~ /^\[\[(test|bench|example|bin)\]\]$/
-      if (target) kind[++n] = substr(table, 3, length(table) - 4)
-      next
-    }
-    match($0, /^[[:space:]]*(name|path)[[:space:]]*=[[:space:]]*["\047]/) {
-      quote = substr($0, RLENGTH, 1)
-      value = substr($0, RLENGTH + 1)
-      value = substr(value, 1, index(value, quote) - 1)
-      is_name = $0 ~ /^[[:space:]]*name/
-      if (table == "[package]" && is_name) package = value
-      if (target && is_name) names[n] = value
-      if (target && !is_name) paths[n] = value
-    }
-    END {
-      for (i = 1; i <= n; i++) print kind[i], names[i], package, paths[i]
-    }
-  ' "$manifest" > "$work/targets"
-  while IFS="	" read -r kind name package path; do
-    if [ -z "$path" ]; then
-      case $kind in
-        test) dir=tests ;;
-        bench) dir=benches ;;
-        example) dir=examples ;;
-        bin) dir=src/bin ;;
-      esac
-      if [ -f "$crate/$dir/$name.rs" ]; then
-        path=$dir/$name.rs
-      elif [ -f "$crate/$dir/$name/main.rs" ]; then
-        path=$dir/$name/main.rs
-      elif [ "$kind" = bin ] && [ "$name" = "$package" ] && [ -f "$crate/src/main.rs" ]; then
-        path=src/main.rs
-      else
-        echo "docker context: missing $kind target: $crate/$dir/$name.rs or $crate/$dir/$name/main.rs" >&2
-        exit 1
-      fi
-    elif [ ! -f "$crate/$path" ]; then
-      echo "docker context: missing $kind target: $crate/$path" >&2
-      exit 1
-    fi
-    absolute=$(realpath "$crate/$path")
-    case $absolute in
-      "$root"/*) printf '%s\n' "${absolute#"$root"/}" >> "$work/required" ;;
-      *) echo "docker context: target path escapes the repo: $crate/$path" >&2; exit 1 ;;
-    esac
-  done < "$work/targets"
-done
+# Use Cargo's resolved paths (including inferred paths and nested workspace members).
+# Only explicitly declared test, bench and example targets are required in the image.
+cargo metadata --offline --locked --no-deps --format-version 1 > "$work/metadata"
+python3 - "$work/metadata" >> "$work/required" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    try:
+        import tomli as tomllib
+    except ModuleNotFoundError:
+        sys.exit("docker context: use Python 3.11+ or an existing tomli installation")
+
+root = Path.cwd()
+optional = ("test", "bench", "example")
+for package in json.loads(Path(sys.argv[1]).read_text())["packages"]:
+    manifest = Path(package["manifest_path"])
+    with manifest.open("rb") as stream:
+        data = tomllib.load(stream)
+    declared = {(kind, t["name"]) for kind in optional for t in data.get(kind, [])}
+    for target in package["targets"]:
+        kind = target["kind"][0]
+        if kind in optional and (kind, target["name"]) not in declared:
+            continue
+        source = Path(target["src_path"])
+        try:
+            resolved = source.resolve().relative_to(root)
+        except ValueError:
+            sys.exit(f"docker context: target path escapes the repo: {source}")
+        if not source.is_file():
+            sys.exit(f"docker context: missing {kind} target: {source}")
+        print(source.relative_to(root))
+        print(resolved)
+PY
 
 for src in crates/*/src; do
   [ -d "$src" ] || continue

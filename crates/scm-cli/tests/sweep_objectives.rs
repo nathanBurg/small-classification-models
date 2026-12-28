@@ -112,7 +112,10 @@ fn sweep_objectives_match_frozen_oracle() {
     let root = &root.0;
     fs::write(
         root.join("data.csv"),
-        "x,label\n0,0.2\n1,1.3\n2,3.1\n3,4.6\n4,6.8\n5,7.9\n",
+        format!(
+            "x,label\n{}",
+            "0,0.2\n1,1.3\n2,3.1\n3,4.6\n4,6.8\n5,7.9\n".repeat(10)
+        ),
     )
     .unwrap();
     let golden = &oracle()["rankings"];
@@ -1333,7 +1336,7 @@ mod baseline_zoo {
             "--folds",
             "2",
             "--optimize-for",
-            r#"{"head_bytes":1}"#,
+            case["objective"].as_str().unwrap_or(r#"{"head_bytes":1}"#),
         ];
         let mlp = family == "mlp";
         if mlp {
