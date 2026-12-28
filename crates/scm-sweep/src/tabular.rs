@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use scm_core::{CliError, CvInfo, DatasetRef, TrialLimits, TrialResult};
+use scm_core::{CliError, CvInfo, DatasetRef, EncoderFeatureRef, Pooling, TrialLimits, TrialResult};
 use serde_json::{Value, json};
 
 use scm_models::{ArtifactStamp, Pipeline};
@@ -25,6 +25,8 @@ pub struct Args<'a> {
     pub modality: Option<&'a str>,
     pub time_budget: &'a str,
     pub max_trials: Option<&'a str>,
+    /// Include two- and three-hidden-layer candidates whenever the preset includes MLP.
+    pub deep_mlp: bool,
     pub max_minutes: Option<&'a str>,
     /// Cooperative cancellation checked between trials.
     pub cancelled: fn() -> bool,
@@ -35,7 +37,7 @@ pub struct Args<'a> {
     pub feature_ops: Option<&'a str>,
     /// When omitted, keep the historical single-axis CLI ranking.
     pub objectives: Option<crate::ObjectiveSpec>,
-    /// `fpr<=NUMBER` or `precision>=NUMBER` for a binary sweep.
+    /// `fpr<=NUMBER` or `precision>=NUMBER` for binary classification or each multilabel class.
     pub threshold_target: Option<&'a str>,
 }
 
@@ -48,7 +50,7 @@ pub struct FeatureTable {
     pub x: Vec<f64>,
     pub width: usize,
     pub labels: Vec<String>,
-    pub encoder: String,
+    pub encoder: Option<scm_core::EncoderSpec>,
     pub fingerprint: String,
     pub modality: String,
     pub task: Option<scm_core::TaskSpec>,
@@ -101,7 +103,7 @@ pub fn run_with_cv(
 pub struct TrainInput {
     pub features: FeatureTable,
     pub cv: NamedCv<'static>,
-    pub encoder: scm_core::types::EncoderRef,
+    pub state: scm_core::EncoderState,
     pub state_files: Vec<(String, Vec<u8>)>,
     pub warnings: Vec<String>,
     pub plan: TrainPlan,
@@ -177,6 +179,7 @@ fn run_pipeline(
     if cv.is_some() && features.is_none() {
         return Err(err("NOT_IMPLEMENTED", "manifest CV requires dataset embeddings").with_hint("Run scm embed first"));
     }
+    let threshold_target = args.threshold_target.map(crate::threshold::parse).transpose().map_err(|message| err("INVALID_INPUT", message))?;
     let _memory_limit = crate::resources::MemoryLimit::apply(memory)?;
     let out = PathBuf::from(args.out);
     if out.exists() && !out.is_dir() {
@@ -184,37 +187,34 @@ fn run_pipeline(
     }
     let started = stamp();
     let command = if prepare.is_some() { "train" } else { "sweep" };
-    let (staged, encoder_ref, mut warnings, plan) = if let Some(prepare) = prepare {
+    let (staged, state, files, mut warnings, plan) = if let Some(prepare) = prepare {
         let run = Staged::new(&out, false, &["dataset", "model"])?;
         let input = prepare(&run.dir, &started, &args)?;
         features = Some(input.features);
         cv = Some(input.cv);
-        (Some(run), Some((input.encoder, input.state_files)), input.warnings, Some(input.plan))
+        (Some(run), Some(input.state), input.state_files, input.warnings, Some(input.plan))
     } else {
-        (None, None, Vec::new(), None)
+        (None, None, Vec::new(), Vec::new(), None)
     };
     let csv = source.join("data.csv");
     let asked = task_name(args.task)?;
-    let (table, encoder, fingerprint, modality) = if let Some(features) = features {
-        let encoder = features.encoder.clone();
+    let (table, encoder_spec, fingerprint, modality) = if let Some(mut features) = features {
+        let encoder = features.encoder.take();
         let fingerprint = features.fingerprint.clone();
         let modality = features.modality.clone();
         (table_from(features)?, encoder, fingerprint, modality)
     } else if csv.is_file() {
-        (read_table(&csv)?, "precomputed".into(), "precomputed".into(), "tabular".into())
+        (read_table(&csv)?, None, "precomputed".into(), "tabular".into())
     } else {
         return Err(err("NOT_IMPLEMENTED", "Rust scm sweep reads a tabular data.csv, not a raw modality").with_hint("Run scm embed first"));
     };
+    let encoder = encoder_spec.as_ref().map_or("precomputed", |spec| spec.name.as_str()).to_owned();
     let folds = cv.as_mut().map(|cv| std::mem::take(&mut cv.folds));
     let refit_rows = cv.as_ref().and_then(|cv| cv.refit_rows.as_deref());
     let holdout_test = cv.as_ref().and_then(|cv| cv.holdout_test.as_deref());
     let (task, names, targets) = resolve_task(asked, &table, source, refit_rows, holdout_test)?;
-    let threshold_target = match args.threshold_target {
-        Some(text) => Some(crate::threshold::parse(text).map_err(|message| err("INVALID_INPUT", message))?),
-        None => None,
-    };
-    if threshold_target.is_some() && (task != Task::Classification || names.len() != 2) {
-        return Err(err("INVALID_INPUT", "threshold target requires binary classification"));
+    if threshold_target.is_some() && task != Task::Multilabel && (task != Task::Classification || names.len() != 2) {
+        return Err(err("INVALID_INPUT", "threshold target requires binary classification or multilabel"));
     }
     let pair_width = table.pair_width;
     let strategy = crate::split_name(task);
@@ -251,7 +251,8 @@ fn run_pipeline(
     if ops.iter().any(|op| op.op == "pair_abs_diff_product_cosine") {
         return Err(err("INVALID_INPUT", "feature op 'pair_abs_diff_product_cosine' is reserved"));
     }
-    let families = preset.families(task)?;
+    let n_train = refit_rows.map_or(table.rows, <[usize]>::len);
+    let families = preset.families(task, n_train, args.deep_mlp)?;
     let data = Dataset {
         x: table.x,
         width: table.width,
@@ -284,8 +285,12 @@ fn run_pipeline(
         metric: Some(metric),
     })
     .with_feature_ops(ops);
-    sweeper.preset_encoder = Some(preset.encoder(&encoder, &modality).into());
+    sweeper.encoder = EncoderFeatureRef {
+        encoder_id: preset.encoder(&encoder, &modality).into(),
+        pooling: encoder_spec.as_ref().map_or(Pooling::Mean, |spec| spec.pooling.clone()),
+    };
     sweeper.max_memory_mb = memory;
+    sweeper.threshold_target = threshold_target;
     sweeper.measure_objectives = args.objectives.is_some();
     let cv_info = cv.as_ref().map(|cv| CvInfo {
         splits: cv.name.into(),
@@ -323,7 +328,7 @@ fn run_pipeline(
         if command == "sweep" || threads.is_some() || memory.is_some() || seconds.is_some() {
             trial.limits = Some(limits.clone());
         }
-        if command == "train" {
+        if encoder_spec.is_some() {
             trial.encoder_fingerprints = Some(vec![fingerprint.clone()]);
         }
         if let Some(info) = &cv_info {
@@ -391,7 +396,7 @@ fn run_pipeline(
     summary.dataset = DatasetRef {
         name: source.file_name().and_then(|name| name.to_str()).unwrap_or("dataset").into(),
         version: "0".into(),
-        n_train: u32::try_from(table.rows).map_err(|_| err("INVALID_INPUT", "too many rows"))?,
+        n_train: u32::try_from(n_train).map_err(|_| err("INVALID_INPUT", "too many rows"))?,
         n_val: None,
         split: Some(strategy.into()),
     };
@@ -399,7 +404,6 @@ fn run_pipeline(
         summary.dataset.name.clone_from(&cv.dataset_name);
         summary.dataset.version.clone_from(&cv.version);
         summary.dataset.split = Some(cv.name.into());
-        summary.dataset.n_train = u32::try_from(refit_rows.map_or(table.rows, |rows| rows.len())).map_err(|_| err("INVALID_INPUT", "too many rows"))?;
         if let Some(mut info) = cv_info {
             if command == "train" {
                 info.version = None;
@@ -437,12 +441,19 @@ fn run_pipeline(
     })?;
     summary.best_trial_id = best.clone();
     summary.pareto_trial_ids = rows.iter().filter(|row| flag(row, "pareto")).filter_map(|row| owned(row, "trial_id")).collect();
-    if let Some(target) = &threshold_target {
+    let winner = trials.iter().find(|trial| trial.trial_id == best).ok_or_else(|| err("TRAIN_FAILED", "best trial is missing"))?;
+    if let (Some(target), Labels::Multilabel { .. }) = (&sweeper.threshold_target, &data.labels) {
+        if !winner.unmet_labels.is_empty() {
+            summary.unmet_labels.clone_from(&winner.unmet_labels);
+            warnings.push(format!(
+                "no threshold meets {} on out-of-fold probabilities for multilabel classes [{}]. Using 0.5 for these labels",
+                target.text,
+                winner.unmet_labels.join(", ")
+            ));
+        }
+    } else if let (Some(target), Labels::Class { names, .. }) = (&sweeper.threshold_target, &data.labels) {
         let scored = crate::out_of_fold_positive(&data, &trials, &trial_specs, &folds, &best).map_err(lift)?;
         let selected = crate::threshold::select(&scored, target).map_err(|message| err("TRAIN_FAILED", message))?;
-        let Labels::Class { names, .. } = &data.labels else {
-            return Err(err("INVALID_INPUT", "threshold target requires binary classification"));
-        };
         summary.decision_threshold = Some(scm_core::DecisionThreshold {
             target: target.text.clone(),
             positive_class: names.get(1).cloned().ok_or_else(|| err("INVALID_INPUT", "threshold target requires binary classification"))?,
@@ -473,13 +484,17 @@ fn run_pipeline(
     };
     let features = features.as_ref().map(|pipeline| (pipeline, data.width));
     let task_spec = Some(&summary.task);
-    let (encoder_ref, files) = encoder_ref.map_or((None, Vec::new()), |(fitted, files)| (Some(fitted), files));
     let decision_threshold = summary.decision_threshold.clone();
     let patch = |manifest: &mut scm_core::ModelManifest| {
         if task == Task::Multilabel {
-            manifest.metrics.val = trials.iter().find(|trial| trial.trial_id == best).and_then(|trial| trial.cv_metrics.clone()).unwrap_or_default();
+            manifest.metrics.val = winner.cv_metrics.clone().unwrap_or_default();
         }
-        patch_manifest(manifest, &encoder, &modality, &best, encoder_ref);
+        let encoder_ref = encoder_spec.map(|spec| {
+            let mut reference = spec.into_reference(stamp.fingerprint.clone());
+            reference.state = state;
+            reference
+        });
+        patch_manifest(manifest, &modality, &best, encoder_ref);
         manifest.head.decision_threshold.clone_from(&decision_threshold);
     };
     scm_models::write_artifact_with(&model_dir, &files, patch, |dir| write_head(dir, &head, &stamp, features, task_spec, pair_width)).map_err(|error| err("TRAIN_FAILED", error.to_string()))?;
@@ -536,6 +551,9 @@ fn run_pipeline(
     }
     if let Some(cut) = &summary.decision_threshold {
         data["decision_threshold"] = serde_json::to_value(cut).map_err(internal)?;
+    }
+    if !summary.unmet_labels.is_empty() {
+        data["unmet_labels"] = json!(summary.unmet_labels);
     }
     if json_mode {
         let mut envelope = json!({"success": true, "data": redactor.data(data.clone(), true)});
@@ -688,7 +706,10 @@ fn resolve_task(asked: &str, table: &Table, source: &Path, refit: Option<&[usize
     // As Python: a dataset's recorded (sorted) classes fix the head's class order.
     let mut names: Vec<String> = table.task.as_ref().and_then(|spec| spec.classes.clone()).unwrap_or_default();
     let mut class_index = Vec::new();
-    for label in labels {
+    for (row, label) in labels.iter().enumerate() {
+        if label.is_empty() {
+            return Err(err("INVALID_INPUT", format!("row {row} classification label is empty")));
+        }
         let index = names.iter().position(|name: &String| name == label).unwrap_or_else(|| {
             names.push(label.clone());
             names.len() - 1
@@ -737,31 +758,56 @@ impl Preset {
         }
     }
 
-    fn families(&self, task: Task) -> Result<Vec<Family>, CliError> {
-        let names: &[&str] = match task {
-            Task::Multilabel => return Ok(vec![Family::Logreg { c: crate::multilabel::GRID.to_vec() }]),
-            Task::Classification => &["logreg", "ridge", "knn", "prototype", "rf", "mlp", "svc", "lightgbm", "xgboost"],
-            Task::Regression | Task::Similarity | Task::QualityScoring | Task::AnomalyDetection => &["ridge", "knn", "rf", "mlp", "lightgbm", "xgboost"],
-            _ => return Err(err("INVALID_INPUT", format!("preset family zoo has no families for task '{}'", task.name()))),
-        };
-        installed_families(names, task)
+    fn families(&self, task: Task, n_rows: usize, deep_mlp: bool) -> Result<Vec<Family>, CliError> {
+        if task == Task::Multilabel {
+            return Ok(vec![Family::Logreg { c: crate::multilabel::GRID.to_vec() }]);
+        }
+        installed_families(app_baseline_names(task, n_rows)?, task, n_rows, deep_mlp)
     }
 }
 
-// Rust kNN is classification-only.
-const MISSING_TRAINERS: &[(&str, Option<Task>)] = &[("knn", Some(Task::Regression))];
+const SMALL_N_GUARD_MIN_ROWS: usize = 50;
 
-fn installed_families(names: &[&str], task: Task) -> Result<Vec<Family>, CliError> {
-    let trainer_task = if task == Task::Classification { task } else { Task::Regression };
+// Shared with the train plan so the fingerprint describes the candidates actually fitted.
+pub(crate) fn app_baseline_names(task: Task, n_rows: usize) -> Result<&'static [&'static str], CliError> {
+    let small = n_rows < SMALL_N_GUARD_MIN_ROWS;
+    Ok(match task {
+        Task::Classification if small => &["logreg", "ridge", "knn", "prototype", "svc"],
+        Task::Classification => &["logreg", "ridge", "knn", "prototype", "rf", "mlp", "svc", "lightgbm", "xgboost"],
+        Task::Regression | Task::Similarity | Task::QualityScoring | Task::AnomalyDetection => {
+            if small {
+                &["ridge"]
+            } else {
+                &["ridge", "knn", "rf", "mlp", "lightgbm", "xgboost"]
+            }
+        }
+        _ => return Err(err("INVALID_INPUT", format!("preset family zoo has no families for task '{}'", task.name()))),
+    })
+}
+
+// Rust kNN is classification-only.
+pub(crate) fn installed(name: &str, task: Task) -> bool {
+    name != "knn" || task == Task::Classification
+}
+
+pub(crate) fn preset_family(name: &str, n_rows: usize, deep_mlp: bool) -> Result<Family, CliError> {
+    if name == "svc" {
+        return Ok(Family::AppBaselineSvc);
+    }
+    let mut family = Family::default_grid(name).ok_or_else(|| err("INTERNAL", format!("missing preset grid for {name}")))?;
+    if let Family::Mlp { hidden_layers, .. } = &mut family {
+        if deep_mlp || n_rows >= 2_000 {
+            hidden_layers.extend([2, 3]);
+        }
+    }
+    Ok(family)
+}
+
+fn installed_families(names: &[&str], task: Task, n_rows: usize, deep_mlp: bool) -> Result<Vec<Family>, CliError> {
     let families = names
         .iter()
-        .filter(|&&name| !MISSING_TRAINERS.iter().any(|&(missing, only)| name == missing && only.is_none_or(|task| task == trainer_task)))
-        .map(|&name| {
-            if name == "svc" {
-                return Ok(Family::AppBaselineSvc);
-            }
-            Family::default_grid(name).ok_or_else(|| err("INTERNAL", format!("missing preset grid for {name}")))
-        })
+        .filter(|name| installed(name, task))
+        .map(|name| preset_family(name, n_rows, deep_mlp))
         .collect::<Result<Vec<_>, _>>()?;
     if families.is_empty() {
         return Err(err("INVALID_INPUT", "preset family zoo has no installed trainer"));
@@ -1236,13 +1282,13 @@ pub fn write_head(
     }
 }
 
-fn patch_manifest(value: &mut scm_core::ModelManifest, encoder: &str, modality: &str, trial: &str, fitted: Option<scm_core::types::EncoderRef>) {
+fn patch_manifest(value: &mut scm_core::ModelManifest, modality: &str, trial: &str, encoder: Option<scm_core::types::EncoderRef>) {
     let Some(reference) = value.encoders.first_mut() else { return };
-    if let Some(fitted) = fitted {
-        *reference = fitted;
+    if let Some(encoder) = encoder {
+        *reference = encoder;
     } else {
-        reference.name = encoder.into();
-        reference.model_id = encoder.into();
+        reference.name = "precomputed".into();
+        reference.model_id = "precomputed".into();
         reference.revision = "unspecified".into();
     }
     value.inference.input_modality = modality.into();
@@ -1299,7 +1345,40 @@ mod unfilled_axes_tests {
 #[cfg(test)]
 #[test]
 fn preset_with_no_installed_trainer_is_invalid_input() {
-    let error = installed_families(&["knn"], Task::Regression).unwrap_err();
+    let error = installed_families(&["knn"], Task::Regression, 50, false).unwrap_err();
     assert_eq!(error.code, "INVALID_INPUT");
     assert_eq!(error.message, "preset family zoo has no installed trainer");
+}
+
+#[cfg(test)]
+#[test]
+fn small_n_guard_applies_only_below_fifty_training_rows() {
+    let preset = Preset::AppBaseline;
+    for (task, small, full) in [
+        (
+            Task::Classification,
+            &["logreg", "ridge", "knn", "prototype", "svc"][..],
+            &["logreg", "ridge", "knn", "prototype", "rf", "mlp", "svc", "lightgbm", "xgboost"][..],
+        ),
+        (Task::Regression, &["ridge"], &["ridge", "rf", "mlp", "lightgbm", "xgboost"]),
+        (Task::Similarity, &["ridge"], &["ridge", "rf", "mlp", "lightgbm", "xgboost"]),
+        (Task::QualityScoring, &["ridge"], &["ridge", "rf", "mlp", "lightgbm", "xgboost"]),
+        (Task::AnomalyDetection, &["ridge"], &["ridge", "rf", "mlp", "lightgbm", "xgboost"]),
+    ] {
+        assert_eq!(preset.families(task, 49, false).unwrap(), installed_families(small, task, 49, false).unwrap());
+        assert_eq!(preset.families(task, 50, false).unwrap(), installed_families(full, task, 50, false).unwrap());
+    }
+    let multilabel = vec![Family::Logreg { c: crate::multilabel::GRID.to_vec() }];
+    for n_rows in [49, 50] {
+        assert_eq!(preset.families(Task::Multilabel, n_rows, false).unwrap(), multilabel);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn mlp_depth_grid_uses_training_row_count_or_opt_in() {
+    for (rows, opt_in, expected) in [(1_999, false, &[1][..]), (2_000, false, &[1, 2, 3]), (50, true, &[1, 2, 3])] {
+        let families = Preset::AppBaseline.families(Task::Classification, rows, opt_in).unwrap();
+        assert!(families.iter().any(|f| matches!(f, Family::Mlp { hidden_layers, .. } if hidden_layers == expected)));
+    }
 }

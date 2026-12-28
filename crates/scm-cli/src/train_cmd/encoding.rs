@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::leaderboard_cmd::Ordered;
-use scm_core::types::EncoderRef;
+use scm_core::types::EncoderState;
 use scm_core::{CliError, EncoderSpec, TaskSpec};
 use scm_data::ColumnValues;
 use scm_models::tabular::{StateFiles, category, missing, number, save_state};
@@ -112,7 +112,7 @@ pub(super) fn prepare(
     task: TaskSpec,
     stamp: &str,
     args: &Train,
-) -> Result<(FeatureTable, EncoderRef, StateFiles), CliError> {
+) -> Result<(FeatureTable, EncoderState, StateFiles), CliError> {
     let table = scm_data::dataset::read_items_table(&stage.join("dataset"))?;
     let cells = table.text_column("features").expect("imported features");
     let labels = match &table.column("label").expect("imported labels").values {
@@ -172,29 +172,18 @@ pub(super) fn prepare(
     let access = json!({"last_access": stamp}).to_string();
     fs::write(cache_dir.join("access.json"), access).map_err(failed)?;
     let (state, files) = save_state(width, &columns, &means, &scales).map_err(failed)?;
-    let encoder = EncoderRef {
-        name: spec.name.clone(),
-        fingerprint: fingerprint.clone(),
-        model_id: spec.model_id,
-        revision: spec.revision,
-        pooling: spec.pooling,
-        dim: spec.dim,
-        license: spec.license,
-        gated: spec.gated,
-        state: Some(state),
-    };
     let features = FeatureTable {
         x: vectors.into_iter().flatten().map(f64::from).collect(),
         width,
         labels,
-        encoder: spec.name,
+        encoder: Some(spec),
         fingerprint,
         modality: "tabular".into(),
         task: Some(task),
         queries: None,
         pair_width: None,
     };
-    Ok((features, encoder, files))
+    Ok((features, state, files))
 }
 
 /// NumPy's pairwise summation (`np.add.reduce`), bit for bit, so fit keys match Python.

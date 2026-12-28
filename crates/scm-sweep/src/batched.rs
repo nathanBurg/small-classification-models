@@ -5,10 +5,10 @@
 //! as `(d, K * outputs)`. Softmax, the mean negative-log-likelihood gradient,
 //! and SGD (L2 on weights only) then run for every config together.
 //!
-//! Families are multinomial logistic regression and a ReLU MLP with one hidden
-//! layer. MLP configs that share a hidden width share a matmul; different
-//! widths are separate groups. Successive halving trains the survivors for a
-//! few epochs, scores validation accuracy, and keeps `max(1, n / 3)`.
+//! Families are multinomial logistic regression and ReLU MLPs. MLP configs
+//! with the same hidden depth and width share a matmul at each layer.
+//! Successive halving trains the survivors for a few epochs, scores validation
+//! accuracy, and keeps `max(1, n / 3)`.
 //!
 //! The `metal` cargo feature is off by default. On macOS it enables candle's
 //! Metal backend. Linux builds, including `--all-features`, stay on CPU.
@@ -78,6 +78,8 @@ pub struct LogregRow {
 
 #[derive(Debug, Clone, Copy)]
 pub struct MlpSpec {
+    /// Number of ReLU hidden layers, each with `width` units. Must be positive.
+    pub hidden_layers: usize,
     pub lr: f32,
     pub l2: f32,
     pub width: usize,
@@ -188,17 +190,63 @@ impl LogregModel {
     }
 }
 
+struct Layer {
+    w: Tensor,
+    b: Tensor,
+}
+
+impl Layer {
+    fn select(&self, local: &[usize]) -> Result<Self> {
+        Ok(Self {
+            w: select0(&self.w, local)?,
+            b: select0(&self.b, local)?,
+        })
+    }
+
+    fn update(&mut self, dw: &Tensor, db: &Tensor, lr: &Tensor, l2: &Tensor) -> Result<()> {
+        self.w = sgd(&self.w, dw, lr, Some(l2))?;
+        self.b = sgd(&self.b, db, lr, None)?;
+        Ok(())
+    }
+}
+
 struct MlpGroup {
-    w1: Tensor,
-    b1: Tensor,
-    w2: Tensor,
-    b2: Tensor,
+    // Only the first layer operates on the shared (rows, features) matrix.
+    first: Layer,
+    rest: Vec<Layer>,
     lr: Tensor,
     l2: Tensor,
     ids: Vec<usize>,
 }
 
-/// One-hidden-layer ReLU MLP. Configs are grouped by hidden width.
+impl MlpGroup {
+    fn predict_scores(&self, x: &Tensor, mut save_hidden: impl FnMut(&Tensor)) -> Result<Tensor> {
+        let mut scores = affine_x(x, &self.first.w, &self.first.b)?;
+        for layer in &self.rest {
+            let hidden = scores.relu()?;
+            save_hidden(&hidden);
+            scores = hidden.matmul(&layer.w)?.broadcast_add(&layer.b.unsqueeze(1)?)?;
+        }
+        Ok(scores)
+    }
+
+    fn step(&mut self, x: &Tensor, y: &Tensor) -> Result<()> {
+        let mut activations = Vec::with_capacity(self.rest.len());
+        let logits = self.predict_scores(x, |h| activations.push(h.clone()))?;
+        let mut grad = softmax_grad(&logits, y)?;
+        for (layer, hidden) in self.rest.iter_mut().zip(activations).rev() {
+            let dw = hidden.transpose(1, 2)?.matmul(&grad)?;
+            let db = grad.sum(1)?;
+            let grad_h = grad.matmul(&layer.w.transpose(1, 2)?)?;
+            grad = grad_h.broadcast_mul(&hidden.gt(0f32)?.to_dtype(DType::F32)?)?;
+            layer.update(&dw, &db, &self.lr, &self.l2)?;
+        }
+        let (dw, db) = grad_affine_x(x, &grad)?;
+        self.first.update(&dw, &db, &self.lr, &self.l2)
+    }
+}
+
+/// ReLU MLPs grouped by hidden depth and width.
 pub struct MlpModel {
     groups: Vec<MlpGroup>,
 }
@@ -209,44 +257,33 @@ impl MlpModel {
         if specs.is_empty() {
             return Err(Error::BadInput("need at least one config".into()));
         }
-        let mut buckets: Vec<(usize, Vec<usize>)> = Vec::new();
+        let mut buckets = std::collections::BTreeMap::new();
         for (index, spec) in specs.iter().enumerate() {
             finite("lr", spec.lr)?;
             finite("l2", spec.l2)?;
             if spec.width == 0 {
                 return Err(Error::BadInput("mlp hidden width must be > 0".into()));
             }
-            if let Some((_, ids)) = buckets.iter_mut().find(|(hidden, _)| *hidden == spec.width) {
-                ids.push(index);
-            } else {
-                buckets.push((spec.width, vec![index]));
+            if spec.hidden_layers == 0 {
+                return Err(Error::BadInput("mlp hidden_layers must be positive".into()));
             }
+            buckets.entry((spec.hidden_layers, spec.width)).or_insert_with(Vec::new).push(index);
         }
         let mut groups = Vec::with_capacity(buckets.len());
-        for (hidden, ids) in buckets {
-            let mut w1 = Vec::new();
-            let mut b1 = Vec::<f32>::new();
-            let mut w2 = Vec::new();
-            let mut b2 = Vec::<f32>::new();
-            let mut lr = Vec::new();
-            let mut l2 = Vec::new();
-            for index in &ids {
-                let spec = &specs[*index];
-                w1.extend(normal(salt(spec.seed, 1), width * hidden, fan_in(width)));
-                b1.extend(std::iter::repeat_n(0.0f32, hidden));
-                w2.extend(normal(salt(spec.seed, 2), hidden * n_class, fan_in(hidden)));
-                b2.extend(std::iter::repeat_n(0.0f32, n_class));
-                lr.push(spec.lr);
-                l2.push(spec.l2);
-            }
+        for ((depth, hidden), ids) in buckets {
             let k = ids.len();
+            let layer = |index, inputs, outputs| -> Result<Layer> {
+                let weights = ids.iter().flat_map(|&id| normal(salt(specs[id].seed, index), inputs * outputs, fan_in(inputs))).collect();
+                Ok(Layer {
+                    w: Tensor::from_vec(weights, (k, inputs, outputs), device)?,
+                    b: Tensor::zeros((k, outputs), DType::F32, device)?,
+                })
+            };
             groups.push(MlpGroup {
-                w1: Tensor::from_vec(w1, (k, width, hidden), device)?,
-                b1: Tensor::from_vec(b1, (k, hidden), device)?,
-                w2: Tensor::from_vec(w2, (k, hidden, n_class), device)?,
-                b2: Tensor::from_vec(b2, (k, n_class), device)?,
-                lr: Tensor::from_vec(lr, (k,), device)?,
-                l2: Tensor::from_vec(l2, (k,), device)?,
+                first: layer(1, width, hidden)?,
+                rest: (1..=depth).map(|i| layer(i as u64 + 1, hidden, if i == depth { n_class } else { hidden })).collect::<Result<_>>()?,
+                lr: Tensor::from_vec(ids.iter().map(|&id| specs[id].lr).collect(), (k,), device)?,
+                l2: Tensor::from_vec(ids.iter().map(|&id| specs[id].l2).collect(), (k,), device)?,
                 ids,
             });
         }
@@ -271,7 +308,8 @@ impl MlpModel {
     pub fn snapshots(&self) -> Result<Vec<Params>> {
         let mut rows = Vec::new();
         for group in &self.groups {
-            rows.extend(snapshot(&group.ids, &[&group.w1, &group.b1, &group.w2, &group.b2])?);
+            let tensors: Vec<_> = std::iter::once(&group.first).chain(&group.rest).flat_map(|layer| [&layer.w, &layer.b]).collect();
+            rows.extend(snapshot(&group.ids, &tensors)?);
         }
         rows.sort_by_key(|row| row.id);
         Ok(rows)
@@ -279,20 +317,7 @@ impl MlpModel {
 
     fn step(&mut self, x: &Tensor, y: &Tensor) -> Result<()> {
         for group in &mut self.groups {
-            let pre = affine_x(x, &group.w1, &group.b1)?;
-            let hidden = pre.relu()?;
-            let logits = hidden.matmul(&group.w2)?.broadcast_add(&group.b2.unsqueeze(1)?)?;
-            let grad = softmax_grad(&logits, y)?;
-            let dw2 = hidden.transpose(1, 2)?.matmul(&grad)?;
-            let db2 = grad.sum(1)?;
-            let grad_h = grad.matmul(&group.w2.transpose(1, 2)?)?;
-            let mask = pre.gt(0f32)?.to_dtype(DType::F32)?;
-            let grad_pre = grad_h.broadcast_mul(&mask)?;
-            let (dw1, db1) = grad_affine_x(x, &grad_pre)?;
-            group.w1 = sgd(&group.w1, &dw1, &group.lr, Some(&group.l2))?;
-            group.w2 = sgd(&group.w2, &dw2, &group.lr, Some(&group.l2))?;
-            group.b1 = sgd(&group.b1, &db1, &group.lr, None)?;
-            group.b2 = sgd(&group.b2, &db2, &group.lr, None)?;
+            group.step(x, y)?;
         }
         Ok(())
     }
@@ -342,11 +367,7 @@ impl Active for MlpModel {
     fn validate(&self, data: &ClassBatch, batch: usize) -> Result<Vec<Scored>> {
         let mut scored = Vec::new();
         for group in &self.groups {
-            let scores = mean_scores(group.ids.len(), group.w1.device(), data, batch, |x, _y| {
-                let pre = affine_x(x, &group.w1, &group.b1)?;
-                let hidden = pre.relu()?;
-                hidden.matmul(&group.w2)?.broadcast_add(&group.b2.unsqueeze(1)?).map_err(Error::from)
-            })?;
+            let scores = mean_scores(group.ids.len(), group.lr.device(), data, batch, |x, _y| group.predict_scores(x, |_| {}))?;
             scored.extend(pack_scores(&group.ids, &scores)?);
         }
         Ok(scored)
@@ -359,12 +380,10 @@ impl Active for MlpModel {
             if local.is_empty() {
                 continue;
             }
-            let kept: Vec<usize> = ids.iter().copied().filter(|id| group.ids.contains(id)).collect();
+            let kept = local.iter().map(|&i| group.ids[i]).collect();
             next.push(MlpGroup {
-                w1: select0(&group.w1, &local)?,
-                b1: select0(&group.b1, &local)?,
-                w2: select0(&group.w2, &local)?,
-                b2: select0(&group.b2, &local)?,
+                first: group.first.select(&local)?,
+                rest: group.rest.iter().map(|layer| layer.select(&local)).collect::<Result<_>>()?,
                 lr: select0(&group.lr, &local)?,
                 l2: select0(&group.l2, &local)?,
                 ids: kept,
@@ -627,7 +646,7 @@ impl Rng {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClassBatch, Device, LogregModel, LogregRow, LogregSpec, MlpModel, MlpSpec, survivors_to_keep};
+    use super::{Active, ClassBatch, Device, LogregModel, LogregRow, LogregSpec, MlpModel, MlpSpec, survivors_to_keep};
 
     fn toy() -> (Vec<f32>, Vec<u32>) {
         let mut x = vec![0f32; 24 * 4];
@@ -680,41 +699,69 @@ mod tests {
         assert_close(&flat_logreg(std::slice::from_ref(&batched)), &flat_logreg(&alone));
     }
 
+    fn mlp_specs() -> Vec<MlpSpec> {
+        [(1, 5), (2, 5), (3, 8), (2, 8), (1, 5), (2, 5), (3, 8)]
+            .into_iter()
+            .enumerate()
+            .map(|(id, (hidden_layers, width))| MlpSpec {
+                lr: 0.05 * (id + 1) as f32,
+                l2: 0.001 * id as f32,
+                width,
+                hidden_layers,
+                seed: id as u64 + 4,
+            })
+            .collect()
+    }
+
     #[test]
     fn batched_mlp_matches_independent_runs() {
         let device = Device::Cpu;
         let (x, y) = toy();
         let data = ClassBatch::new(&x, &y, 4, &device).unwrap();
-        let specs = [
-            MlpSpec { lr: 0.15, l2: 0.0, width: 5, seed: 4 },
-            MlpSpec {
-                lr: 0.05,
-                l2: 0.02,
-                width: 5,
-                seed: 8,
-            },
-            MlpSpec {
-                lr: 0.3,
-                l2: 0.001,
-                width: 8,
-                seed: 9,
-            },
-        ];
+        let specs = mlp_specs();
         let mut batched = MlpModel::init(&specs, 4, 3, &device).unwrap();
+        assert_eq!(batched.groups.len(), 4);
         batched.train_epochs(&data, 2, 8).unwrap();
-        let alone: Vec<f32> = specs
-            .iter()
-            .enumerate()
-            .flat_map(|(id, spec)| {
-                let mut model = MlpModel::init(std::slice::from_ref(spec), 4, 3, &device).unwrap();
-                model.train_epochs(&data, 2, 8).unwrap();
-                let mut values = model.snapshots().unwrap().remove(0).values;
-                values.insert(0, id as f32);
-                values
-            })
-            .collect();
-        let batched: Vec<f32> = batched.snapshots().unwrap().into_iter().flat_map(|row| std::iter::once(row.id as f32).chain(row.values)).collect();
-        assert_close(&batched, &alone);
+        let scores = batched.validate(&data, 8).unwrap();
+        for (row, spec) in batched.snapshots().unwrap().iter().zip(&specs) {
+            let mut model = MlpModel::init(std::slice::from_ref(spec), 4, 3, &device).unwrap();
+            model.train_epochs(&data, 2, 8).unwrap();
+            let h = spec.width;
+            let params = (4 + 1) * h + (spec.hidden_layers - 1) * (h + 1) * h + (h + 1) * 3;
+            assert_eq!(row.values.len(), params);
+            assert_close(&row.values, &model.snapshots().unwrap()[0].values);
+            let actual = scores.iter().find(|s| s.id == row.id).unwrap();
+            let expected = &model.validate(&data, 8).unwrap()[0];
+            assert_close(&[actual.accuracy, actual.nll], &[expected.accuracy, expected.nll]);
+        }
+    }
+
+    #[test]
+    fn mixed_mlp_halving_retains_survivors_across_layers() {
+        let specs = mlp_specs();
+        let (x, y) = toy();
+        let data = ClassBatch::new(&x, &y, 4, &Device::Cpu).unwrap();
+        let mut model = MlpModel::init(&specs, 4, 3, &Device::Cpu).unwrap();
+        let initial = model.snapshots().unwrap();
+        model.retain_ids(&[6, 5, 4, 2, 1, 0]).unwrap();
+        assert_eq!(model.groups.len(), 3);
+        assert_eq!(model.snapshots().unwrap(), initial.into_iter().filter(|p| p.id != 3).collect::<Vec<_>>());
+        let rungs = model.successive_halving(&data, &data, 1, 8).unwrap();
+        assert_eq!(rungs.iter().map(|r| r.kept.len()).collect::<Vec<_>>(), [2, 1]);
+        let winner = rungs[1].kept[0];
+        assert!(rungs[0].kept.contains(&winner));
+        assert_eq!(model.groups.len(), 1);
+        assert_eq!(model.groups[0].ids, [winner]);
+        let mut alone = MlpModel::init(&specs[winner..=winner], 4, 3, &Device::Cpu).unwrap();
+        alone.train_epochs(&data, 2, 8).unwrap();
+        assert_close(&model.snapshots().unwrap()[0].values, &alone.snapshots().unwrap()[0].values);
+    }
+
+    #[test]
+    fn mlp_rejects_zero_hidden_layers() {
+        let mut specs = mlp_specs();
+        specs[1].hidden_layers = 0;
+        assert!(matches!(MlpModel::init(&specs, 4, 3, &Device::Cpu), Err(super::Error::BadInput(message)) if message.contains("hidden_layers must be positive")));
     }
 
     #[test]

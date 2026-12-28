@@ -1,9 +1,9 @@
-//! Score an imported text dataset with the model encoder and embedding cache.
+//! Score imported datasets from the embedding cache, encoding missing text live.
 
 use std::collections::HashSet;
 use std::path::Path;
 
-use scm_core::{CliError, EncoderSpec, Modality};
+use scm_core::{CliError, DatasetSpec, EncoderSpec, Modality, TaskType};
 use scm_models::Model;
 use serde_json::Value;
 
@@ -11,7 +11,7 @@ use super::Table;
 
 struct Item {
     digest: String,
-    text: String,
+    index: usize,
     label: String,
 }
 
@@ -42,69 +42,121 @@ impl Probe {
     }
 }
 
-pub(super) fn matches(model: &Model, dataset: &Path) -> Result<bool, CliError> {
-    if model.manifest.inference.input_modality != "text" || !dataset.join("dataset.json").is_file()
-    {
-        return Ok(false);
+pub(super) fn non_tabular_spec(dataset: &Path) -> Result<Option<DatasetSpec>, CliError> {
+    if !dataset.join("dataset.json").is_file() {
+        return Ok(None);
     }
     let spec = scm_data::dataset::read_spec(dataset)?;
-    Ok(spec.modalities.len() == 1 && spec.modalities.contains_key("text"))
+    let tabular = spec.modalities.len() == 1 && spec.modalities.contains_key("tabular");
+    Ok((!tabular).then_some(spec))
 }
 
 pub(super) fn encode(
     model: &Model,
     dataset: &Path,
-    model_dir: Option<&Path>,
-    cache: Option<&str>,
-    registry: Option<&Path>,
-    latency: bool,
-    json_mode: bool,
+    spec: &DatasetSpec,
+    opts: &super::Run<'_>,
 ) -> Result<Encoded, CliError> {
-    let items = read_items(dataset)?;
-    let fingerprint = model.manifest.encoders[0].fingerprint.clone();
-    let root = scm_cache::cache_root(cache.unwrap_or(""));
-    let cache = scm_cache::EmbeddingCache::open(&root, &fingerprint).map_err(store_err)?;
+    let super::Run {
+        model_dir,
+        cache: cache_dir,
+        registry,
+        latency,
+        json_mode,
+        ..
+    } = *opts;
+    let task = spec.task.task_type;
+    if task != model.manifest.task.task_type {
+        return Err(super::invalid(format!(
+            "dataset task {} does not match model task {}",
+            task.name(),
+            model.manifest.task.task_type.name()
+        )));
+    }
+    if !matches!(
+        task,
+        TaskType::Classification | TaskType::Regression | TaskType::Multilabel
+    ) {
+        return Err(super::unsupported(task.name()));
+    }
+    let table = scm_data::dataset::read_items_table(dataset)?;
+    let texts = if model.manifest.inference.input_modality == "text" && spec.modalities.len() == 1 {
+        spec.modalities
+            .get("text")
+            .and_then(|column| table.text_column(column))
+    } else {
+        None
+    };
+    let items = read_items(dataset, &table, texts, task)?;
+    let fingerprint = &model.manifest.encoders[0].fingerprint;
+    let mut root = scm_cache::cache_root(cache_dir.unwrap_or(""));
+    if spec.modalities.len() > 1 {
+        // Fused vectors from scm embed live under a fit-specific subdirectory.
+        root = crate::learning_curve::resolve_fingerprint_root(root, fingerprint)?;
+    }
+    let cache_error = |err| super::invalid(format!("cache for encoder {fingerprint}: {err}"));
+    let cache = scm_cache::EmbeddingCache::open(&root, fingerprint).map_err(cache_error)?;
     crate::sweep_cmd::checkpoint()?;
     crate::progress::embed(json_mode, "evaluate", 0, items.len(), "start")?;
     let keys: Vec<&str> = items.iter().map(|item| item.digest.as_str()).collect();
-    let mut found = cache.get_many(&keys).map_err(store_err)?;
+    let mut found = cache.get_many(&keys).map_err(cache_error)?;
     let misses: Vec<&Item> = items
         .iter()
         .zip(&found)
         .filter_map(|(item, row)| row.is_none().then_some(item))
         .collect();
+    if texts.is_none() {
+        if let Some(item) = misses.first() {
+            let message = format!(
+                "cache miss for encoder fingerprint {fingerprint}: missing embedding for {} in {}",
+                item.digest,
+                root.display()
+            );
+            if cache_dir.is_some() {
+                if !root.join(fingerprint).is_dir() {
+                    return Err(super::invalid(format!(
+                        "missing encoder fingerprint {fingerprint} in {}",
+                        root.display()
+                    )));
+                }
+                return Err(super::invalid(message));
+            }
+            return Err(CliError::new("NOT_IMPLEMENTED", message)
+                .with_hint("Run scm embed with the model's encoder first or pass --cache DIR with the cached embeddings"));
+        }
+    }
     let mut loaded = None;
     let mut embedded = 0usize;
     if !misses.is_empty() || latency {
+        let texts = texts.ok_or_else(|| {
+            super::invalid("--latency requires raw tabular data or an imported text dataset")
+        })?;
         require_ort()?;
         let local_dir = model_dir
             .map(crate::encoders::local_model_dir)
             .transpose()?;
-        let spec = resolve_spec(model, &root, &fingerprint, registry, local_dir.is_some())?;
+        let spec = resolve_spec(model, &root, fingerprint, registry, local_dir.is_some())?;
         let dir = match local_dir {
             Some(dir) => dir,
             None => crate::encoders::cached_model_dir(&spec)?,
         };
         let mut encoder = scm_encoders::load_encoder(&spec, &dir).map_err(failed)?;
         if !misses.is_empty() {
-            embedded = write_cache(&root, &spec, &cache, &embed_misses(&mut encoder, &misses)?)?;
+            let vectors = embed_misses(&mut encoder, &misses, texts)?;
+            embedded = write_cache(&root, &spec, &cache, &vectors)?;
             found = cache.get_many(&keys).map_err(store_err)?;
         }
         if latency {
-            loaded = Some(encoder);
+            loaded = Some((encoder, texts[items[0].index].clone()));
         }
     }
     let table = table_from(model, &items, &found)?;
     let probe = loaded
-        .map(|encoder| {
+        .map(|(encoder, text)| {
             let row =
                 ndarray::Array2::from_shape_vec((1, table.width), table.x[..table.width].to_vec())
                     .map_err(|err| super::invalid(err.to_string()))?;
-            Ok(Probe {
-                encoder,
-                text: items[0].text.clone(),
-                row,
-            })
+            Ok(Probe { encoder, text, row })
         })
         .transpose()?;
     crate::progress::embed(json_mode, "evaluate", items.len(), items.len(), "done")?;
@@ -116,17 +168,12 @@ pub(super) fn encode(
     })
 }
 
-fn read_items(dataset: &Path) -> Result<Vec<Item>, CliError> {
-    let spec = scm_data::dataset::read_spec(dataset)?;
-    let column = spec
-        .modalities
-        .get("text")
-        .map(String::as_str)
-        .unwrap_or("text");
-    let table = scm_data::dataset::read_items_table(dataset)?;
-    let text = table
-        .text_column(column)
-        .ok_or_else(|| super::invalid(format!("items.parquet is missing column [{column:?}]")))?;
+fn read_items(
+    dataset: &Path,
+    table: &scm_data::ItemsTable,
+    texts: Option<&[String]>,
+    task: TaskType,
+) -> Result<Vec<Item>, CliError> {
     let hashes = table
         .text_column("content_sha256")
         .ok_or_else(|| super::invalid("items.parquet is missing column ['content_sha256']"))?;
@@ -138,28 +185,19 @@ fn read_items(dataset: &Path) -> Result<Vec<Item>, CliError> {
         .into_iter()
         .collect();
     let mut items = Vec::new();
-    for (index, (id, (cell, digest))) in table
-        .item_ids()
-        .iter()
-        .zip(text.iter().zip(hashes))
-        .enumerate()
-    {
+    for (index, (id, digest)) in table.item_ids().iter().zip(hashes).enumerate() {
         if excluded.contains(id) {
             continue;
         }
-        let digest = digest.trim().to_ascii_lowercase();
-        if digest.len() != 64
-            || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-            || scm_core::content_hash_text(cell) != digest
-        {
+        if texts.is_some_and(|values| scm_core::content_hash_text(&values[index]) != *digest) {
             return Err(super::invalid(format!(
                 "item {id:?} content_sha256 does not match"
             )));
         }
         items.push(Item {
-            digest,
-            text: cell.clone(),
-            label: label_at(labels, index)?,
+            digest: digest.clone(),
+            index,
+            label: crate::sweep_embed::label_at(labels, index, task)?,
         });
     }
     if items.is_empty() {
@@ -169,15 +207,6 @@ fn read_items(dataset: &Path) -> Result<Vec<Item>, CliError> {
         )));
     }
     Ok(items)
-}
-
-fn label_at(column: &scm_data::ColumnValues, index: usize) -> Result<String, CliError> {
-    match column {
-        scm_data::ColumnValues::Text(values) => Ok(values[index].clone()),
-        scm_data::ColumnValues::Float(values) => serde_json::Number::from_f64(values[index])
-            .map(|number| number.to_string())
-            .ok_or_else(|| super::invalid("item label must be a string or number")),
-    }
 }
 
 fn table_from(
@@ -254,10 +283,14 @@ fn resolve_spec(
 fn embed_misses(
     encoder: &mut scm_encoders::LoadedEncoder,
     pending: &[&Item],
+    texts: &[String],
 ) -> Result<Vec<(String, Vec<f32>)>, CliError> {
     let mut out = Vec::with_capacity(pending.len());
     for chunk in pending.chunks(32) {
-        let texts: Vec<&str> = chunk.iter().map(|item| item.text.as_str()).collect();
+        let texts: Vec<&str> = chunk
+            .iter()
+            .map(|item| texts[item.index].as_str())
+            .collect();
         crate::sweep_cmd::checkpoint()?;
         let batch = encoder.embed_batch(&texts).map_err(failed)?;
         if batch.nrows() != chunk.len() {

@@ -337,6 +337,21 @@ pub struct EncoderSpec {
 }
 
 impl EncoderSpec {
+    /// Bind this encoder's manifest metadata to the fingerprint of its embeddings.
+    pub fn into_reference(self, fingerprint: String) -> EncoderRef {
+        EncoderRef {
+            name: self.name,
+            fingerprint,
+            model_id: self.model_id,
+            revision: self.revision,
+            pooling: self.pooling,
+            dim: self.dim,
+            license: self.license,
+            gated: self.gated,
+            state: None,
+        }
+    }
+
     pub fn fingerprint_fields(&self) -> serde_json::Value {
         let mut map = serde_json::Map::new();
         map.insert("model_id".to_string(), serde_json::json!(self.model_id));
@@ -868,9 +883,12 @@ pub struct TrialResult {
     pub encoder_fingerprints: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cv_metrics: Option<HashMap<String, f64>>,
-    /// Validation F1 cuts in task.classes order.
+    /// Pooled validation thresholds in task.classes order, tuned for F1 or a requested target.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label_thresholds: Option<Vec<f64>>,
+    /// Multilabel classes that fell back to 0.5 because no cut met the target.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unmet_labels: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cv_metrics_std: Option<HashMap<String, f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -921,6 +939,8 @@ struct TrialResultDe {
     cv_metrics: Option<HashMap<String, f64>>,
     label_thresholds: Option<Vec<f64>>,
     #[serde(default)]
+    unmet_labels: Vec<String>,
+    #[serde(default)]
     cv_metrics_std: Option<HashMap<String, f64>>,
     #[serde(default, deserialize_with = "optional_fold_counts")]
     cv_metrics_n_folds: Option<BTreeMap<String, u32>>,
@@ -966,6 +986,7 @@ impl TryFrom<TrialResultDe> for TrialResult {
             encoder_fingerprints: raw.encoder_fingerprints,
             cv_metrics: raw.cv_metrics,
             label_thresholds: raw.label_thresholds,
+            unmet_labels: raw.unmet_labels,
             cv_metrics_std: raw.cv_metrics_std,
             cv_metrics_n_folds: raw.cv_metrics_n_folds,
             holdout_metrics: raw.holdout_metrics,
@@ -1049,6 +1070,9 @@ pub struct SweepSummary {
     /// Winner's out-of-fold operating point. Absent when the sweep did not ask for one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_threshold: Option<DecisionThreshold>,
+    /// Multilabel classes for which the winning trial could not meet the target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmet_labels: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

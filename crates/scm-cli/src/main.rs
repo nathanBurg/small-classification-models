@@ -23,13 +23,41 @@ mod sweep_embed;
 mod sweep_segmentation;
 mod train_cmd;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, builder::TypedValueParser};
 use scm_core::{CliError, redact::Redactor};
 use serde_json::Value;
+use std::path::{PathBuf, is_separator};
 use std::sync::LazyLock;
 
 static REDACTOR: LazyLock<Redactor> = LazyLock::new(Redactor::from_env);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+// Strip only leading current-directory components. Path::components would also
+// hide interior and trailing dots from segmentation's lexical safety check.
+fn strip_out_prefix(mut path: &str) -> &str {
+    while let Some(rest) = path
+        .strip_prefix('.')
+        .and_then(|s| s.strip_prefix(is_separator))
+    {
+        path = rest.trim_start_matches(is_separator);
+        if path.is_empty() {
+            return ".";
+        }
+    }
+    path
+}
+
+fn out_string() -> impl TypedValueParser<Value = String> {
+    clap::builder::StringValueParser::new().map(|s| strip_out_prefix(&s).to_owned())
+}
+
+fn out_path() -> impl TypedValueParser<Value = PathBuf> {
+    clap::builder::PathBufValueParser::new().map(|path| {
+        path.to_str()
+            .map(|s| PathBuf::from(strip_out_prefix(s)))
+            .unwrap_or(path)
+    })
+}
 
 #[derive(Parser)]
 #[command(name = "scm")]
@@ -124,7 +152,7 @@ enum Commands {
         dataset: String,
         #[arg(long, default_value = "app_baseline")]
         preset: String,
-        #[arg(long, default_value = "./scm-models")]
+        #[arg(long, default_value = "./scm-models", value_parser = out_string())]
         out: String,
         #[arg(long)]
         stub_encoder: bool,
@@ -144,6 +172,9 @@ enum Commands {
         time_budget: String,
         #[arg(long)]
         max_trials: Option<String>,
+        /// Try MLP depths 1, 2, and 3 whenever the preset includes MLP
+        #[arg(long)]
+        deep_mlp: bool,
         /// Stop launching trials after this many minutes
         #[arg(long)]
         max_minutes: Option<String>,
@@ -166,7 +197,7 @@ enum Commands {
         /// Objective preset or JSON mapping of signed weights
         #[arg(long)]
         optimize_for: Option<String>,
-        /// Binary cut on out-of-fold probabilities: `fpr<=0.02` or `precision>=0.9`
+        /// Tune out-of-fold thresholds for binary classification or multilabel (`fpr<=0.02` or `precision>=0.9`)
         #[arg(long)]
         threshold_target: Option<String>,
         /// Segmentation features (default `patch`). `auto` compares all three by image-grouped CV.
@@ -185,7 +216,7 @@ enum Commands {
         /// Model directory, train output, or sweep directory
         model: String,
 
-        /// Embeddings directory, raw CSV/Parquet, or imported tabular or text dataset
+        /// Embeddings directory, raw CSV/Parquet, or imported dataset
         data: String,
 
         /// Cap BLAS/OpenMP threads (1 to 1024)
@@ -200,7 +231,7 @@ enum Commands {
         #[arg(long)]
         model_dir: Option<std::path::PathBuf>,
 
-        /// Embedding cache root. With no directory, use `SCM_CACHE_DIR` or `~/.cache/scm/embeddings`.
+        /// Embedding cache root for imported non-tabular data. Defaults to `SCM_CACHE_DIR` or `~/.cache/scm/embeddings`.
         #[arg(long, num_args = 0..=1, default_missing_value = "")]
         cache: Option<String>,
 
@@ -251,7 +282,7 @@ enum Commands {
         inputs: Vec<String>,
 
         /// Also write predictions to this path. For segmentation, supply a mask directory.
-        #[arg(long, visible_alias = "out")]
+        #[arg(long, visible_alias = "out", value_parser = out_path())]
         output: Option<std::path::PathBuf>,
     },
 
@@ -261,7 +292,7 @@ enum Commands {
         model: String,
 
         /// Bundle directory
-        #[arg(long)]
+        #[arg(long, value_parser = out_string())]
         out: String,
 
         /// Replace an empty directory or a previous SCM export
@@ -311,7 +342,7 @@ enum DatasetCommands {
         source: String,
 
         /// Dataset directory (default: ./scm-dataset)
-        #[arg(long, default_value = "scm-dataset")]
+        #[arg(long, default_value = "scm-dataset", value_parser = out_string())]
         out: String,
 
         /// auto, classification, multilabel, regression, similarity, quality-scoring, or segmentation
@@ -383,7 +414,7 @@ enum EncodersCommands {
         registry: Option<std::path::PathBuf>,
 
         /// Directory for pulled files. Default: `SCM_ENCODERS_DIR/<name>` or `~/.cache/scm/encoders/<name>`.
-        #[arg(long)]
+        #[arg(long, value_parser = out_path())]
         out: Option<std::path::PathBuf>,
     },
 
@@ -457,7 +488,7 @@ enum HubCommands {
     /// Pull a model from Hugging Face Hub
     Pull {
         repo_id: String,
-        #[arg(long)]
+        #[arg(long, value_parser = out_string())]
         out: String,
         #[arg(long)]
         revision: Option<String>,
@@ -723,6 +754,7 @@ fn run_command(cmd: &Commands, json: bool, save: impl FnOnce(Value)) -> Result<(
             modality,
             time_budget,
             max_trials,
+            deep_mlp,
             max_minutes,
             max_threads,
             max_memory,
@@ -750,6 +782,7 @@ fn run_command(cmd: &Commands, json: bool, save: impl FnOnce(Value)) -> Result<(
                     modality: modality.as_deref(),
                     time_budget,
                     max_trials: max_trials.as_deref(),
+                    deep_mlp: *deep_mlp,
                     max_minutes: max_minutes.as_deref(),
                     cancelled: crate::sweep_cmd::cancelled,
                     progress: &progress,

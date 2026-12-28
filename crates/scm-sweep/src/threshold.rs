@@ -47,11 +47,17 @@ pub(crate) fn parse(text: &str) -> Result<Target, String> {
 
 /// `(positive, probability)` rows. `positive` is the second class.
 pub(crate) fn select(rows: &[(bool, f64)], target: &Target) -> Result<Selected, String> {
+    select_in_range(rows, target, ..)
+}
+
+/// Score only thresholds that the model can store. Clamping after selection
+/// could include additional rows at the upper bound and violate the target.
+pub(crate) fn select_in_range(rows: &[(bool, f64)], target: &Target, range: impl std::ops::RangeBounds<f64>) -> Result<Selected, String> {
     if rows.is_empty() || rows.iter().any(|&(_, p)| !p.is_finite()) {
         return Err("threshold selection needs finite out-of-fold probabilities".into());
     }
     let mut best: Option<Counts> = None;
-    for threshold in candidates(rows) {
+    for threshold in candidates(rows).into_iter().filter(|t| range.contains(t)) {
         let counts = counts(rows, threshold);
         let meets = match target.kind {
             Kind::Fpr => counts.fpr() <= target.value,

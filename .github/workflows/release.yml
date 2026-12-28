@@ -148,6 +148,9 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish multi-architecture image
         run: |
-          docker buildx imagetools create \
-            --tag "$IMAGE:${GITHUB_REF_NAME#v}" --tag "$IMAGE:latest" \
+          tags=(--tag "$IMAGE:${GITHUB_REF_NAME#v}")
+          if [[ $GITHUB_REF_NAME != *-* ]]; then
+            tags+=(--tag "$IMAGE:latest")
+          fi
+          docker buildx imagetools create "${tags[@]}" \
             "$(cat amd64.txt)" "$(cat arm64.txt)"

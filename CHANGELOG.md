@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.3.5 - 2026-12-27
+
+### Added
+- MLP heads can have more than one hidden layer. The MLP head, the portable artifact format, the size and memory estimators, learning-curve retrain, and the sweep family grid accept a variable hidden-layer depth (`hidden_layers`); the default stays one hidden layer, and one-layer models are unchanged. Multi-layer MLPs are trained in batches grouped by (depth, width) with successive halving. The default `app_baseline` preset tries 1, 2 and 3 hidden layers at 2,000 or more training rows and keeps one hidden layer from 50 through 1,999 rows. `--deep-mlp` on `scm train` and `scm sweep` tries all three depths whenever the preset includes MLP.
+- Multi-label sweeps accept `--threshold-target` (`fpr<=NUMBER` or `precision>=NUMBER`) and pick a per-label decision threshold from out-of-fold probabilities, restricted to [0, 1]. Labels that can't meet the target fall back to 0.5, are named in a warning, and are recorded in `unmet_labels`. Binary `decision_threshold` behavior is unchanged. `scm train` takes `--threshold-target` too, and `unmet_labels` is also recorded per trial and in `--json` output.
+- Cross-split leakage checks on mapped JSONL and Parquet imports that use `--split-column`: import rejects identical `content_sha256` values across split roles for every task, rejects text (including mapped text in multimodal rows) that is equal after folding case, stripping Unicode punctuation and collapsing whitespace, and rejects near-duplicate text pairs whose 5-character shingle Jaccard similarity is at least 0.85 (checked for texts with at least 32 distinct shingles, up to 256 candidates per row in each compared role). Conflicts exit 5 (`INVALID_INPUT`).
+- Multi-label targets accept JSONL arrays of strings (for example `["bug", "urgent"]`) and Parquet `LIST` columns of UTF-8 strings, in addition to pipe-delimited strings.
+- `scm dataset inspect` warns when test rows carry labels that no `train` or `val` row has, and reports `train_labels` and `test_only_labels`.
+
+### Changed
+- Logistic regression (`logreg`) training is about 39–51x faster on large multi-class embedding matrices, using blocked GEMM, deterministic multi-threading, and a single-pass Armijo line search, with the same optimization objective, identical accuracy, and no new dependencies. On real CLINC150 embeddings (12,000 rows, 150 classes) a fit went from 35.1 s to 0.69 s with identical test accuracy (0.96867); on 100,000 rows and 100 classes, from 57.3 s to 1.49 s with bit-identical coefficients.
+- With fewer than 50 training rows (held-out rows not counted), the default `app_baseline` preset of `scm sweep` and `scm train` tries only low-variance families: `logreg`, `ridge`, `knn`, `prototype` and `svc` for classification, and `ridge` for regression, similarity, quality scoring and anomaly detection. Runs with 50 or more training rows, explicit family lists, and multi-label are unchanged.
+- `scm evaluate` scores imported image, audio and fusion datasets (classification, multi-label and regression) from cached embeddings keyed by the model's encoder fingerprint and each item's `content_sha256`, omitting IDs in `excluded.txt`. Imported text datasets still encode missing rows live. For other imported non-tabular datasets, a cache miss exits 5 (`INVALID_INPUT`) when `--cache` is given and exits 6 (`NOT_IMPLEMENTED`) with a hint when it is omitted.
+- Multi-label cross-validation scores each fold with thresholds tuned on the other folds, so reported CV metrics are less optimistic. The deployed thresholds are still tuned on all validation predictions. With a single validation split, scoring uses that split's own thresholds.
+- Multi-label F1 threshold tuning caps candidate thresholds at 0.99, so a rare label no longer gets a threshold of 1.0 that it almost never reaches.
+- Empty text labels are accepted only for multi-label tasks; single-label classification rejects them with `INVALID_INPUT`.
+- `scm retrain` checks saved MLP parameters before refitting and exits 5 (`INVALID_INPUT`) on invalid values such as zero hidden units or a negative learning rate (previously 7). A fit that diverges exits 7 (`TRAIN_FAILED`) from both `scm retrain` and `scm learning-curve`; learning-curve previously exited 5.
+- Every `--out` flag drops leading `./` segments, so `--out ./run` records `run` in output paths; `--out ./` means the current directory. Absolute and `..` paths are kept as given.
+- A cached `scm sweep` whose matching embedding cache is missing the encoder's `spec.json` now returns `INVALID_INPUT` instead of treating the vectors as `precomputed` with mean pooling. Legacy retrain caches still work.
+- The release workflow tags the multi-arch GHCR image `:latest` only for release tags without a prerelease suffix, so a tag such as `v0.4.0-rc1` no longer moves `:latest`.
+- `scripts/install.sh` requires TLS 1.2 or newer for HTTPS downloads.
+- `scripts/docker_context_check.sh` reads declared Cargo targets from `cargo metadata` and Python `tomllib` instead of parsing manifests with awk. Offline regression tests for the release workflow, the Docker context check, and the installer now run in `scripts/ci.sh`.
+
+### Fixed
+- `scm sweep` on cached embeddings keeps the encoder's actual pooling and provenance (`model_id`, `revision`, `pooling`, `license`, `gated`, `dim`) from the cache's `spec.json` in trial configs and the winning model manifest, instead of recording mean pooling. Models swept from `dinov2-small` and other pooler-based or CLS encoders now pass artifact verification in `scm predict --cache`, `scm evaluate`, `scm export`, `scm retrain` and `scm serve`.
+- `scm retrain` and `scm learning-curve` work when the winning head is an MLP (previously `unknown mlp parameter 'activations'`) and on calibrated SVC heads.
+
+### Documentation
+- `skills/scm/SKILL.md` leads its Install section with the prebuilt-binary installer and keeps the source build as the fallback.
+- `docs/cli.md` documents the `--split-column` scope (mapped JSONL and Parquet imports only), the 0.99 multi-label threshold cap, the small-dataset family guard, MLP depth, the cache `spec.json` requirement, and cached evaluation of imported datasets.
+
 ## 0.3.4 - 2026-12-22
 ### Fixed
 - The Docker image build failed in v0.3.3 because the build context left out a declared test file, so v0.3.3 published release binaries but no container image. This release fixes that build.

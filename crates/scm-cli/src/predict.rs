@@ -312,7 +312,7 @@ fn score_raw(
     items: &[String],
     json_mode: bool,
 ) -> Result<(PredictionBatch, Vec<String>), CliError> {
-    use scm_data::dataset::{read_csv_rows, read_parquet_rows};
+    use scm_data::dataset::{read_csv_rows, read_parquet_rows_with_list_label};
 
     if model.manifest.inference.input_modality == "text" {
         let [reference] = model.manifest.encoders.as_slice() else {
@@ -338,7 +338,10 @@ fn score_raw(
             .to_ascii_lowercase();
         let table = match (path.is_file(), ext.as_str()) {
             (true, "csv") => read_csv_rows(&path),
-            (true, "parquet") => read_parquet_rows(&path),
+            (true, "parquet") => read_parquet_rows_with_list_label(
+                &path,
+                (model.manifest.task.task_type == TaskType::Multilabel).then_some("label"),
+            ),
             _ => {
                 return Err(invalid(format!(
                     "tabular predict expects a CSV or Parquet file: {raw}"

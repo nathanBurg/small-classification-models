@@ -93,9 +93,14 @@
       "description": "Fingerprints of encoders used (S6)"
     },
     "label_thresholds": {
-      "description": "Validation F1 thresholds in task.classes order",
+      "description": "Validation thresholds tuned for F1 or a requested target in task.classes order",
       "type": "array",
       "items": { "type": "number", "minimum": 0, "maximum": 1 }
+    },
+    "unmet_labels": {
+      "description": "Multilabel classes where this trial fell back to 0.5 because no threshold met the target",
+      "type": "array",
+      "items": { "type": "string" }
     },
     "cv_metrics": {
       "oneOf": [
@@ -268,7 +273,8 @@
                   "cls+mean",
                   "pooler",
                   "last4",
-                  "gap"
+                  "gap",
+                  "patch_grid"
                 ]
               }
             },

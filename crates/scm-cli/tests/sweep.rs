@@ -318,9 +318,9 @@ fn run_with(cache: Option<&std::path::Path>, args: &[&str]) -> (i32, String, Str
     )
 }
 
-fn npy_f64(rows: &[[f64; 2]]) -> Vec<u8> {
+fn npy_f64<const WIDTH: usize>(rows: &[[f64; WIDTH]]) -> Vec<u8> {
     let mut header = format!(
-        "{{'descr': '<f8', 'fortran_order': False, 'shape': ({}, 2), }}",
+        "{{'descr': '<f8', 'fortran_order': False, 'shape': ({}, {WIDTH}), }}",
         rows.len()
     );
     let pad = (16 - ((10 + header.len() + 1) % 16)) % 16;
@@ -573,4 +573,96 @@ fn sweep_embeddings_file_is_rmse_and_bad_paths_use_the_error_contract() {
     assert_eq!(code, 5, "{stdout}");
     assert_eq!(parse(&stdout)["error"]["code"], "INVALID_INPUT");
     let _ = fs::remove_dir_all(root);
+}
+
+fn checked(args: &[&str]) -> Value {
+    let (code, stdout, stderr) = run(args);
+    assert_eq!(code, 0, "{stderr}{stdout}");
+    parse(&stdout)["data"].clone()
+}
+
+#[test]
+fn embedding_sweep_uses_twenty_training_labels_and_generalizes_to_holdout() {
+    use std::fmt::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let path = |name| tmp.path().join(name);
+    let mut items = String::new();
+    let mut embeddings = Vec::new();
+    // Two noisy clusters with a distributed signal. Fixed-width IDs preserve matrix order.
+    for i in 0..100 {
+        let positive = i % 2 == 0;
+        let item = serde_json::json!({
+            "id": format!("{i:03}"), "text": format!("item {i}"),
+            "label": if positive { "a" } else { "b" }, "split": if i < 20 { "train" } else { "test" }
+        });
+        writeln!(items, "{item}").unwrap();
+        let mut noise: [f64; 128] = std::array::from_fn(|j| j as f64 / 64.0 - 1.0);
+        scm_core::random::SplitMix64::new(i).shuffle(&mut noise);
+        for (j, x) in noise.iter_mut().enumerate() {
+            *x += if positive == (j % 2 == 0) {
+                0.35
+            } else {
+                -0.35
+            };
+        }
+        embeddings.push(noise);
+    }
+    let source = path("items.jsonl");
+    fs::write(&source, items).unwrap();
+    let data = path("dataset");
+    let dir = data.to_str().unwrap();
+    checked(&[
+        "--json",
+        "dataset",
+        "import",
+        source.to_str().unwrap(),
+        "--out",
+        dir,
+        "--split-column",
+        "split",
+    ]);
+    checked(&[
+        "--json",
+        "dataset",
+        "split",
+        dir,
+        "--strategy",
+        "stratified",
+    ]);
+    let matrix = path("vectors.npy");
+    fs::write(&matrix, npy_f64(&embeddings)).unwrap();
+    let out = path("out");
+    let board = checked(&[
+        "--json",
+        "sweep",
+        dir,
+        "--out",
+        out.to_str().unwrap(),
+        "--embeddings",
+        matrix.to_str().unwrap(),
+        "--split",
+        "cv",
+    ]);
+    let trials: Vec<_> = fs::read_to_string(out.join("sweep/trials.jsonl"))
+        .unwrap()
+        .lines()
+        .map(parse)
+        .collect();
+    let families: Vec<_> = trials
+        .iter()
+        .map(|t| t["config"]["family"].as_str().unwrap())
+        .collect();
+    assert_eq!(families, ["logreg", "ridge", "knn", "prototype", "svc"]);
+    let winner = trials
+        .iter()
+        .find(|trial| trial["trial_id"] == board["best_trial_id"])
+        .unwrap();
+    let manifest = parse(&fs::read_to_string(out.join("model/manifest.json")).unwrap());
+    assert_eq!(manifest["head"]["family"], winner["config"]["family"]);
+    let summary = parse(&fs::read_to_string(out.join("sweep/sweep.json")).unwrap());
+    assert_eq!(summary["dataset"]["n_train"], 20);
+    assert!(
+        winner["holdout_metrics"]["accuracy"].as_f64().unwrap() >= 0.95,
+        "{winner}"
+    );
 }

@@ -522,6 +522,7 @@ fn segmentation_sweep_excludes_svc_when_refit_rows_exceed_kernel_cache() {
         time_budget: "5m",
         max_trials: None,
         max_minutes: None,
+        deep_mlp: false,
         cancelled: || false,
         progress: &progress,
         max_threads: None,

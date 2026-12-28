@@ -170,7 +170,7 @@ fn rare_and_constant_labels_are_finite_and_malformed_cells_fail() {
         0,
     );
     let manifest = sweep_schema::validate_manifest(&root.join("run/model/manifest.json"));
-    assert_eq!(manifest["head"]["params"]["thresholds"], json!([1., 0.5]));
+    assert_eq!(manifest["head"]["params"]["thresholds"], json!([0.99, 0.5]));
     for target in ["", "a||b", "|a", "a| "] {
         fs::write(&path, format!("x,label\n1,{target}\n2,\n")).unwrap();
         cli(
@@ -179,4 +179,15 @@ fn rare_and_constant_labels_are_finite_and_malformed_cells_fail() {
             5,
         );
     }
+}
+
+#[test]
+fn empty_embedding_csv_label_is_only_valid_for_multilabel() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("data.csv"), "x,label\n1,a\n2,\n3,b\n4,b\n").unwrap();
+    let error = cli(root, "sweep . --out run --task classification --folds 2", 5);
+    assert_eq!(error["code"], "INVALID_INPUT");
+    assert_eq!(error["message"], "row 1 classification label is empty");
+    cli(root, "sweep . --out run --task multilabel --folds 2", 0);
 }

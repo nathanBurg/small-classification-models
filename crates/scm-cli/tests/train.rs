@@ -30,6 +30,45 @@ fn train(root: &Path, source: &str, out: &str, flags: &[&str], status: i32) -> V
     tabular::cli(root, &args, status)
 }
 
+#[test]
+fn leading_dot_out_paths() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let csv = "data/data.csv";
+    write(&root.join(csv), "x,label\n-2,a\n-1,a\n1,b\n2,b\n");
+    for (command, source, out) in [("sweep", "data", "out/x"), ("train", csv, "x")] {
+        let run = |dest: &str| {
+            let args = [
+                command,
+                source,
+                "--out",
+                dest,
+                "--folds=2",
+                "--max-trials=1",
+            ];
+            tabular::cli(root, &args, 0)["data"].clone()
+        };
+        let dotted = run(&format!("./{out}"));
+        let manifest = root.join(out).join("model/manifest.json");
+        assert_eq!(read(&manifest)["head"]["file"], "head.safetensors");
+        let plain = run(out);
+        for key in ["model_dir", "sweep_json", "dataset_dir"] {
+            assert_eq!(dotted[key], plain[key]);
+        }
+        let export = |dest: &str| tabular::cli(root, &["export", out, "--out", dest], 5);
+        assert_eq!(
+            export(&format!("./{out}/model")),
+            export(&format!("{out}/model"))
+        );
+    }
+    let import = |source: &str, dest: &str, status| {
+        tabular::cli(root, &["dataset", "import", source, "--out", dest], status)
+    };
+    import(csv, "./dataset", 0);
+    assert_eq!(import(csv, "./dataset", 5), import(csv, "dataset", 5));
+    assert_eq!(import("data", "./data/x", 5), import("data", "data/x", 5));
+}
+
 fn normalized(value: Value, root: &Path) -> Value {
     let raw_root = root.to_str().unwrap();
     let shown_root = Redactor::from_env().text(raw_root, true);
@@ -315,6 +354,123 @@ fn tabular_train_matches_python() {
             assert_eq!(normalized(actual, root), limits["envelope"]);
             check_errors(root, list(&golden["errors"]));
             check_partial(root, case["partial_status"].as_i64().unwrap() as i32);
+        }
+    }
+}
+
+#[test]
+fn sweep_and_resumed_train_use_the_grid_for_their_training_row_count() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (task, n_rows, expected) in [
+        (
+            "classification",
+            20,
+            &["logreg", "ridge", "knn", "prototype", "svc"][..],
+        ),
+        ("regression", 20, &["ridge"]),
+        (
+            "classification",
+            50,
+            &[
+                "logreg",
+                "ridge",
+                "knn",
+                "prototype",
+                "rf",
+                "mlp",
+                "svc",
+                "lightgbm",
+                "xgboost",
+            ],
+        ),
+        (
+            "regression",
+            50,
+            &["ridge", "rf", "mlp", "lightgbm", "xgboost"],
+        ),
+    ] {
+        let out = format!("{task}-{n_rows}");
+        let mut rows = String::from("x,label\n");
+        for i in 0..n_rows {
+            let label = if task == "classification" { i % 2 } else { i };
+            rows.push_str(&format!("{i},{label}\n"));
+        }
+        let check_grid = |dir: &Path| {
+            let records = trials(dir);
+            assert!(records.iter().all(|t| t["status"] == "ok"), "{records:?}");
+            let families: Vec<_> = records
+                .iter()
+                .map(|t| text(&t["config"]["family"]))
+                .collect();
+            assert_eq!(families, expected);
+        };
+        fs::write(root.join("data.csv"), &rows).unwrap();
+        tabular::cli(
+            root,
+            &["sweep", ".", "--task", task, "--out", "sweep-out"],
+            0,
+        );
+        check_grid(&root.join("sweep-out"));
+
+        // Train collapses duplicate CSV content. The raw input always exceeds 50 rows.
+        let (_, samples) = rows.split_once('\n').unwrap();
+        fs::write(
+            root.join("samples.csv"),
+            format!("{rows}{samples}{samples}"),
+        )
+        .unwrap();
+        let flags = ["--folds", "2", "--task", task];
+        let initial = train(root, "samples.csv", &out, &flags, 0);
+        let dir = root.join(&out);
+        check_grid(&dir);
+        let snapshot =
+            || ["plan.txt", "trials.jsonl"].map(|f| fs::read(dir.join("sweep").join(f)).unwrap());
+        let before = snapshot();
+        let resumed = train(root, "samples.csv", &out, &flags, 0);
+        assert_eq!(before, snapshot());
+        assert_eq!(
+            resumed["data"]["best_trial_id"],
+            initial["data"]["best_trial_id"]
+        );
+        if task == "regression" && n_rows == 50 {
+            let deep_flags = ["--folds", "2", "--task", task, "--deep-mlp"];
+            let mismatch = train(root, "samples.csv", &out, &deep_flags, 5);
+            assert!(text(&mismatch["error"]["message"]).contains("sweep plan does not match"));
+            train(root, "samples.csv", "train-deep", &deep_flags, 0);
+            tabular::cli(
+                root,
+                &[
+                    "sweep",
+                    ".",
+                    "--out",
+                    "sweep-deep",
+                    "--task",
+                    task,
+                    "--deep-mlp",
+                ],
+                0,
+            );
+            for out in ["train-deep", "sweep-deep"] {
+                let records = trials(&root.join(out));
+                assert!(records.iter().all(|t| t["status"] == "ok"));
+                let configs: Vec<_> = records.iter().map(|t| &t["config"]).collect();
+                assert_eq!(
+                    configs
+                        .iter()
+                        .map(|c| text(&c["family"]))
+                        .collect::<Vec<_>>(),
+                    ["ridge", "rf", "mlp", "mlp", "mlp", "lightgbm", "xgboost"]
+                );
+                let depths: Vec<_> = configs[2..5]
+                    .iter()
+                    .map(|c| c["params"]["hidden_layers"].as_u64().unwrap_or(1))
+                    .collect();
+                assert_eq!(depths, [1, 2, 3]);
+            }
+            let before = trials(&root.join("train-deep"));
+            train(root, "samples.csv", "train-deep", &deep_flags, 0);
+            assert_eq!(before, trials(&root.join("train-deep")));
         }
     }
 }

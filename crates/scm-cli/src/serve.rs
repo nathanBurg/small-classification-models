@@ -78,21 +78,7 @@ pub(crate) fn run(
     let model = Model::load(&directory).map_err(predict::model_err)?;
     predict::integrity(&directory, &model)?;
     let model_dir = directory.display().to_string();
-    let manifest = &model.manifest;
-    let mut info = json!({
-        "model_dir": model_dir,
-        "task": manifest.task.task_type,
-        "input_modality": manifest.inference.input_modality,
-        "encoders": manifest.encoders.iter().map(|encoder| &encoder.name).collect::<Vec<_>>(),
-        "head_family": manifest.head.family,
-        "schema_version": manifest.schema_version,
-    });
-    if matches!(
-        manifest.task.task_type,
-        TaskType::Classification | TaskType::Multilabel
-    ) {
-        info["labels"] = json!(manifest.task.classes.as_deref().unwrap_or_default());
-    }
+    let info = model_info(&model, &model_dir);
 
     sweep_cmd::install_interrupt_handler().map_err(|err| internal(err.to_string()))?;
     addresses.sort_by_key(|address| address.is_ipv6());
@@ -392,6 +378,25 @@ fn respond(
     result
 }
 
+fn model_info(model: &Model, model_dir: &str) -> Value {
+    let manifest = &model.manifest;
+    let mut info = json!({
+        "model_dir": model_dir,
+        "task": manifest.task.task_type,
+        "input_modality": manifest.inference.input_modality,
+        "encoders": manifest.encoders.iter().map(|encoder| &encoder.name).collect::<Vec<_>>(),
+        "head_family": manifest.head.family,
+        "schema_version": manifest.schema_version,
+    });
+    if matches!(
+        manifest.task.task_type,
+        TaskType::Classification | TaskType::Multilabel
+    ) {
+        info["labels"] = json!(manifest.task.classes.as_deref().unwrap_or_default());
+    }
+    info
+}
+
 fn route(method: &str, path: &str, body: &[u8], info: &Value, model: &Model) -> (u16, Value) {
     let single = path == "/predict";
     match (method, path) {
@@ -519,9 +524,9 @@ fn internal(message: impl Into<String>) -> CliError {
 }
 
 #[test]
-fn multilabel_route_uses_independent_probabilities() {
+fn multilabel_info_and_prediction_at_threshold() {
     let dir = tempfile::tempdir().unwrap();
-    let head = scm_models::LogregTrainer::default()
+    let mut head = scm_models::LogregTrainer::default()
         .fit_multilabel(
             &[-1., 1.],
             1,
@@ -529,6 +534,9 @@ fn multilabel_route_uses_independent_probabilities() {
             &["a".into(), "b".into()],
         )
         .unwrap();
+    // Zero input now gives both labels an exact sigmoid probability of 0.5.
+    head.intercept.fill(0.);
+    head.label_thresholds = Some(vec![0.5, 0.6]);
     let stamp = scm_models::ArtifactStamp {
         created_at: "2026-01-01T00:00:00Z".into(),
         fingerprint: "ab".repeat(32),
@@ -537,14 +545,24 @@ fn multilabel_route_uses_independent_probabilities() {
     };
     scm_models::write_artifact(dir.path(), &head, &stamp).unwrap();
     let model = Model::load(dir.path()).unwrap();
+    let info = model_info(&model, dir.path().to_str().unwrap());
+    let (status, response) = route("GET", "/model/info", b"", &info, &model);
+    assert_eq!(status, 200);
+    assert_eq!(response["task"], "multilabel");
+    assert_eq!(response["labels"], json!(["a", "b"]));
+    assert_eq!(response["head_family"], "logreg");
+
     let (status, body) = route(
         "POST",
         "/predict/batch",
-        br#"{"embeddings":[[-1],[1]]}"#,
-        &json!({}),
+        br#"{"embeddings":[[-4],[0],[4]]}"#,
+        &info,
         &model,
     );
     assert_eq!(status, 200);
-    assert_eq!(body["predictions"][0]["labels"], json!([]));
-    assert_eq!(body["predictions"][1]["labels"], json!(["a", "b"]));
+    let rows = &body["predictions"];
+    assert_eq!(rows[0]["labels"], json!([]));
+    assert_eq!(rows[1]["probabilities"], json!({"a": 0.5, "b": 0.5}));
+    assert_eq!(rows[1]["labels"], json!(["a"]));
+    assert_eq!(rows[2]["labels"], json!(["a", "b"]));
 }

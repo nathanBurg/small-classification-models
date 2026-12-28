@@ -16,7 +16,7 @@ pub struct ImportColumns {
     /// JSONL group column
     #[arg(long, value_name = "NAME")]
     group_column: Option<String>,
-    /// JSONL split column (train, val, or test)
+    /// Split role column for mapped JSONL or Parquet imports (train, val, or test)
     #[arg(long, value_name = "NAME")]
     split_column: Option<String>,
     /// JSONL sample weight column

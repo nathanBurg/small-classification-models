@@ -242,14 +242,25 @@ fn wu_coupling(pairwise: &[Vec<Vec<f64>>]) -> Vec<Vec<f64>> {
 }
 
 fn mlp(x: &[f64], d: usize, head: &HashMap<String, Tensor>, params: &HashMap<String, Value>, task: &str) -> Result<PredictionBatch, Error> {
-    let (w1, hidden, in_width) = matrix(tensor(head, "layers.0.weight")?)?;
-    let b1 = tensors::f64_data(tensor(head, "layers.0.bias")?)?;
-    let (w2, n_out, hid2) = matrix(tensor(head, "layers.1.weight")?)?;
-    let b2 = tensors::f64_data(tensor(head, "layers.1.bias")?)?;
-    if in_width != d || b1.len() != hidden || hid2 != hidden || b2.len() != n_out || hidden == 0 || n_out == 0 {
-        return Err(shape("mlp tensor shape mismatch"));
+    if head.len() < 4 || head.len() % 2 != 0 {
+        return Err(shape("mlp requires at least two complete layer pairs"));
     }
-    mlp_links(params, task)?;
+    let count = head.len() / 2;
+    mlp_links(params, task, count - 1)?;
+    let mut layers = Vec::with_capacity(count);
+    let mut n_out = d;
+    for i in 0..count {
+        let weight = tensor(head, &format!("layers.{i}.weight"))?;
+        let bias = tensor(head, &format!("layers.{i}.bias"))?;
+        let [outputs, inputs] = weight.shape.as_slice() else {
+            return Err(shape("mlp weight must be a matrix"));
+        };
+        if *inputs != n_out || *inputs == 0 || *outputs == 0 || bias.shape != [*outputs] {
+            return Err(shape("mlp tensor shape mismatch"));
+        }
+        layers.push((tensors::f64_data(weight)?, tensors::f64_data(bias)?));
+        n_out = *outputs;
+    }
     let classes = if task == "regression" {
         if n_out != 1 {
             return Err(shape("mlp regression output width must be 1"));
@@ -262,7 +273,7 @@ fn mlp(x: &[f64], d: usize, head: &HashMap<String, Tensor>, params: &HashMap<Str
         }
         classes
     };
-    crate::mlp_train::score(x, d, (&w1, &b1), (&w2, &b2), &classes)
+    crate::mlp_train::score(x, d, &layers, &classes)
 }
 
 /// Average the trees. `float32(x) <= threshold` goes left.
@@ -521,13 +532,13 @@ fn boosting_split(params: &HashMap<String, Value>) -> Result<bool, Error> {
     }
 }
 
-fn mlp_links(params: &HashMap<String, Value>, task: &str) -> Result<(), Error> {
+fn mlp_links(params: &HashMap<String, Value>, task: &str, hidden_layers: usize) -> Result<(), Error> {
     let relu = params
         .get("activations")
         .and_then(Value::as_array)
-        .is_some_and(|items| items.len() == 1 && items[0].as_str() == Some("relu"));
+        .is_some_and(|items| items.len() == hidden_layers && items.iter().all(|item| item == "relu"));
     if !relu {
-        return Err(invalid("mlp activations must be [relu]"));
+        return Err(invalid("mlp requires one relu activation per hidden layer"));
     }
     let want = if task == "regression" {
         "identity"
@@ -959,6 +970,44 @@ mod tests {
             shape: shape.to_vec(),
             dtype: Dtype::F64,
             data: values.iter().flat_map(|value| value.to_le_bytes()).collect(),
+        }
+    }
+
+    #[test]
+    fn mlp_requires_consecutive_compatible_layers_and_matching_activations() {
+        let mut head = HashMap::new();
+        // The portable layout can have different widths at successive hidden layers.
+        for (i, (inputs, outputs)) in [(2, 3), (3, 2), (2, 1)].into_iter().enumerate() {
+            head.insert(format!("layers.{i}.weight"), f64s(&[outputs, inputs], &vec![1.; outputs * inputs]));
+            head.insert(format!("layers.{i}.bias"), f64s(&[outputs], &vec![0.; outputs]));
+        }
+        let mut params = HashMap::from([
+            ("activations".into(), json!(["relu", "relu"])),
+            ("output_link".into(), json!("identity")),
+        ]);
+        let score = |head: &_, params: &_| predict(&[1., 2.], 2, head, params, "mlp", "regression");
+        assert_eq!(score(&head, &params).unwrap().scores, [[18.]]);
+        for (key, value) in [
+            ("layers.0.weight", f64s(&[3, 1], &[1.; 3])),
+            ("layers.1.weight", f64s(&[3, 2], &[1.; 6])),
+            ("layers.2.weight", f64s(&[2], &[1.; 2])),
+            ("layers.1.bias", f64s(&[1, 2], &[0.; 2])),
+            ("extra", f64s(&[1], &[0.])),
+        ] {
+            let mut malformed = head.clone();
+            malformed.insert(key.into(), value);
+            assert!(score(&malformed, &params).is_err(), "{key}");
+        }
+        let mut gap = head.clone();
+        for suffix in ["weight", "bias"] {
+            let tensor = gap.remove(&format!("layers.1.{suffix}")).unwrap();
+            assert!(score(&gap, &params).is_err());
+            gap.insert(format!("layers.3.{suffix}"), tensor);
+        }
+        assert!(score(&gap, &params).is_err());
+        for invalid in [json!(["relu"]), json!(["relu", "tanh"]), json!("relu"), json!(null)] {
+            params.insert("activations".into(), invalid);
+            assert!(score(&head, &params).is_err());
         }
     }
 

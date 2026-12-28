@@ -109,7 +109,7 @@ verify_file() {
 
 download_https() {
   command -v curl >/dev/null 2>&1 || die "need curl to download over HTTPS"
-  curl --proto '=https' --proto-redir '=https' -fsSL --output "$2" "$1"
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --output "$2" "$1"
 }
 
 detect_target() {

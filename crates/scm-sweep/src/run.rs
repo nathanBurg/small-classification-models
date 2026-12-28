@@ -14,11 +14,12 @@ type Folds = Vec<(Vec<usize>, Vec<usize>)>;
 
 pub fn run_dir(dir: &Path) -> Result<SweepResult> {
     let chosen = families(dir)?;
-    let (fingerprint, width_hint) = cache_dir(dir)?;
+    let fingerprint = cache_dir(dir)?;
     let cache = EmbeddingCache::open(&dir.join("embeddings"), &fingerprint).map_err(cache_err)?;
     if cache.usage().map_err(cache_err)?.n_shards == 0 {
         return Err(invalid("missing cache: no shard files"));
     }
+    let encoder = cache.spec().map_err(cache_err)?.ok_or_else(|| invalid("missing cache: spec.json"))?.into_reference(fingerprint);
     let spec = dataset_spec(dir)?;
     let table = items(dir)?;
     let hashes: Vec<&str> = table.hashes.iter().map(String::as_str).collect();
@@ -35,12 +36,12 @@ pub fn run_dir(dir: &Path) -> Result<SweepResult> {
         flat.extend(row.iter().map(|value| f64::from(*value)));
     }
     let width = width.unwrap_or(0);
-    if width_hint.is_some_and(|hint| hint != width) {
+    if encoder.dim as usize != width {
         return Err(invalid("shape mismatch: embedding width does not match spec.dim"));
     }
     let (labels, task) = labels_for(&spec, &table)?;
     let (folds, split, seed) = folds(dir, &table.ids)?;
-    let result = Sweeper::new(SweepConfig {
+    let mut sweeper = Sweeper::new(SweepConfig {
         task,
         families: grid(&chosen, task)?,
         n_splits: folds.len(),
@@ -50,24 +51,27 @@ pub fn run_dir(dir: &Path) -> Result<SweepResult> {
         seed,
         folds: Some(folds),
         metric: None,
-    })
-    .fit(&Dataset { x: flat, width, labels })?;
+    });
+    sweeper.encoder = scm_core::EncoderFeatureRef {
+        encoder_id: encoder.name.clone(),
+        pooling: encoder.pooling.clone(),
+    };
+    let result = sweeper.fit(&Dataset { x: flat, width, labels })?;
     write_outputs(dir, &result, &spec, &split, seed)?;
     if let (Some(summary), Some(head @ (crate::Head::Rf(_) | crate::Head::Mlp(_) | crate::Head::Gbdt(..)))) = (&result.summary, &result.best) {
         let stamp = scm_models::ArtifactStamp {
             created_at: summary.started_at.clone(),
-            fingerprint,
+            fingerprint: encoder.fingerprint.clone(),
             dataset: spec.name,
             version: spec.version,
         };
         let task = Some(&summary.task);
-        let model = dir.join("model");
-        match head {
-            crate::Head::Rf(head) => scm_models::write_rf_sweep_artifact(&model, head, &stamp, None, task, None),
-            crate::Head::Gbdt(head, _) => scm_models::write_gbdt_sweep_artifact(&model, head, &stamp, None, task, None),
-            crate::Head::Mlp(head) => scm_models::write_mlp_sweep_artifact(&model, head, &stamp, None, task, None),
-            _ => Ok(()),
-        }
+        scm_models::write_artifact_with(
+            &dir.join("model"),
+            &[],
+            |manifest| manifest.encoders = vec![encoder],
+            |dir| crate::write_head(dir, head, &stamp, None, task, None),
+        )
         .map_err(crate::model)?;
     }
     Ok(result)
@@ -175,6 +179,9 @@ fn labels_for(spec: &Spec, table: &Table) -> Result<(Labels, Task)> {
     match spec.task.as_str() {
         "classification" => {
             let raw = texts(&table.labels)?;
+            if let Some(row) = raw.iter().position(String::is_empty) {
+                return Err(invalid(&format!("row {row} classification label is empty")));
+            }
             let names = if spec.classes.is_empty() { sorted_unique(&raw) } else { spec.classes.clone() };
             if names.len() < 2 {
                 return Err(invalid("shape mismatch: classification needs two classes"));
@@ -208,7 +215,7 @@ fn sorted_unique(labels: &[String]) -> Vec<String> {
     names
 }
 
-fn cache_dir(dir: &Path) -> Result<(String, Option<usize>)> {
+fn cache_dir(dir: &Path) -> Result<String> {
     let root = dir.join("embeddings");
     if !root.is_dir() {
         return Err(invalid("missing cache: embeddings directory"));
@@ -226,10 +233,7 @@ fn cache_dir(dir: &Path) -> Result<(String, Option<usize>)> {
     if found.len() != 1 {
         return Err(invalid("shape mismatch: expected one encoder cache"));
     }
-    let fingerprint = found.remove(0);
-    let spec: Value = serde_json::from_str(&fs::read_to_string(root.join(&fingerprint).join("spec.json")).map_err(|err| invalid(&format!("corrupt cache: {err}")))?)
-        .map_err(|_| invalid("corrupt cache: spec.json"))?;
-    Ok((fingerprint, spec.get("dim").and_then(Value::as_u64).map(|dim| dim as usize)))
+    Ok(found.remove(0))
 }
 
 fn folds(dir: &Path, ids: &[String]) -> Result<(Folds, String, u64)> {

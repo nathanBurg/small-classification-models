@@ -1,0 +1,48 @@
+{
+  "best_trial_id": "t-0000",
+  "dataset": {
+    "n_train": 6,
+    "name": "tied",
+    "split": "kfold",
+    "version": "0"
+  },
+  "finished_at": "2026-11-12T20:24:01Z",
+  "hardware": {
+    "executor": "local",
+    "profile": "local"
+  },
+  "n_trials": {
+    "failed": 0,
+    "ok": 1,
+    "pruned": 0
+  },
+  "pareto_trial_ids": [
+    "t-0000"
+  ],
+  "schema_version": 1,
+  "search": {
+    "backend": "grid",
+    "budget": {
+      "max_trials": 1
+    },
+    "cv": {
+      "splits": "kfold"
+    },
+    "seed": 42
+  },
+  "started_at": "2026-11-12T20:24:01Z",
+  "sweep_id": "sweep",
+  "task": {
+    "classes": [
+      "mixed",
+      "pure"
+    ],
+    "primary_metric": "micro_f1",
+    "target": "label",
+    "type": "multilabel"
+  },
+  "trials_file": "trials.jsonl",
+  "objectives": {
+    "micro_f1": 1.0
+  }
+}

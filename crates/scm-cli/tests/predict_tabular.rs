@@ -5,6 +5,112 @@ use safetensors::{Dtype, SafeTensors};
 use serde_json::Value;
 use std::fs;
 
+fn train_and_write_parquet(
+    rows: &str,
+    feature: &str,
+    values: impl FnOnce(&mut parquet::file::writer::SerializedColumnWriter<'_>),
+) -> tempfile::TempDir {
+    use parquet::data_type::{ByteArray, ByteArrayType};
+    use parquet::file::writer::SerializedFileWriter;
+    use parquet::schema::parser::parse_message_type;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    fs::write(path.join("train.csv"), format!("x,label\n{rows}")).unwrap();
+    let train = [
+        "train",
+        "train.csv",
+        "--out=run",
+        "--folds=2",
+        "--max-trials=1",
+    ];
+    tabular::cli(path, &train, 0);
+    let schema = parse_message_type(&format!(
+        "message rows {{ {feature} REQUIRED BINARY label (STRING); }}"
+    ))
+    .unwrap();
+    let file = fs::File::create(path.join("rows.parquet")).unwrap();
+    let mut writer = SerializedFileWriter::new(file, schema.into(), Default::default()).unwrap();
+    let mut group = writer.next_row_group().unwrap();
+    let mut x = group.next_column().unwrap().unwrap();
+    values(&mut x);
+    x.close().unwrap();
+    let mut label = group.next_column().unwrap().unwrap();
+    label
+        .typed::<ByteArrayType>()
+        .write_batch(&["a", "a", "b", "b"].map(ByteArray::from), None, None)
+        .unwrap();
+    label.close().unwrap();
+    group.close().unwrap();
+    writer.close().unwrap();
+    dir
+}
+
+#[test]
+fn raw_parquet_rejects_list_features_before_scoring() {
+    use parquet::data_type::{ByteArray, ByteArrayType};
+
+    let dir = train_and_write_parquet(
+        "-3,a\n-2,a\n-1,a\n1,b\n2,b\n3,b\n",
+        "REQUIRED GROUP x (LIST) { REPEATED BINARY element (UTF8); }",
+        |x| {
+            let values = ["one", "two", "three", "four"].map(ByteArray::from);
+            x.typed::<ByteArrayType>()
+                .write_batch(&values, Some(&[1; 4]), Some(&[0; 4]))
+                .unwrap();
+        },
+    );
+    for args in [
+        &[
+            "predict",
+            "--model=run/model",
+            "rows.parquet",
+            "--out=pred.json",
+        ][..],
+        &["evaluate", "run", "rows.parquet"],
+    ] {
+        let report = tabular::cli(dir.path(), args, 5);
+        assert_eq!(
+            report["error"]["message"],
+            r#"unsupported Parquet type for column "x""#
+        );
+        assert!(report.get("data").is_none());
+        assert!(!dir.path().join("pred.json").exists());
+    }
+}
+
+#[test]
+fn raw_parquet_non_finite_features_score_like_null() {
+    use parquet::data_type::DoubleType;
+
+    let dir = train_and_write_parquet(
+        "{},a\nblue,a\nred,b\ngreen,b\nwhite,a\nblack,b\n",
+        "OPTIONAL DOUBLE x;",
+        |x| {
+            let values = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+            x.typed::<DoubleType>()
+                .write_batch(&values, Some(&[1, 1, 1, 0]), None)
+                .unwrap();
+        },
+    );
+    fs::write(dir.path().join("literal.csv"), "x\n{}\n").unwrap();
+    let args = [
+        "predict",
+        "--model=run/model",
+        "rows.parquet",
+        "literal.csv",
+    ];
+    let report = tabular::cli(dir.path(), &args, 0);
+    let rows = report["data"]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[4]["label"], "a");
+    assert_ne!(rows[4]["probabilities"], rows[3]["probabilities"]);
+    for row in &rows[..3] {
+        assert_eq!(row["label"], rows[3]["label"]);
+        assert_eq!(row["probabilities"], rows[3]["probabilities"]);
+    }
+}
+
 #[test]
 fn raw_predict_matches_python_and_rejects_images() {
     let golden: Value =

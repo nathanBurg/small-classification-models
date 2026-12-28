@@ -1,7 +1,7 @@
 //! Class-folder, CSV, JSONL, and Parquet `dataset import`, plus `dataset inspect`.
 //! Writes `dataset.json` and `items.parquet`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -20,6 +20,7 @@ use crate::{Column, ColumnValues, ItemsTable};
 
 mod segmentation;
 pub mod segmentation_labels;
+mod split_duplicates;
 
 #[derive(Default)]
 struct Item {
@@ -232,16 +233,36 @@ pub fn inspect(path: &str) -> Result<Report, CliError> {
         data["ignore_index"] = json!(segmentation.ignore_index.unwrap_or(255));
         data["n_classes"] = json!(segmentation.class_map.len());
     }
-    let text = format!(
+    let mut text = format!(
         "modality\t{modality}\nrows\t{}\ntask\t{cli}\ntask_auto\ttrue\ntarget\t{}\nlabels\t{shown}\nsplits\t{split_text}",
         items.len(),
         spec.task.target
     );
-    Ok(Report {
-        data,
-        warnings: Vec::new(),
-        text,
-    })
+    let mut warnings = Vec::new();
+    if matches!(spec.task.task_type, TaskType::Classification | TaskType::Multilabel)
+        && items.iter().any(|item| item.split.as_deref() == Some("test"))
+    {
+        let mut training = BTreeSet::new();
+        for item in items.iter().filter(|item| item.split.as_deref() != Some("test")) {
+            if spec.task.task_type == TaskType::Multilabel {
+                training.extend(multilabel(&item.label)?);
+            } else {
+                training.insert(item.label.clone());
+            }
+        }
+        let test_only: Vec<_> = labels.iter().filter(|label| !training.contains(*label))
+            .map(String::as_str).collect();
+        if !test_only.is_empty() {
+            let train_labels: Vec<_> = training.into_iter().collect();
+            data["train_labels"] = json!(train_labels);
+            data["test_only_labels"] = json!(test_only);
+            text.push_str(&format!("\ntrain_labels\t{}", train_labels.join(", ")));
+            warnings.push(format!(
+                "test-only labels excluded from the trained model vocabulary: {}", test_only.join(", ")
+            ));
+        }
+    }
+    Ok(Report { data, warnings, text })
 }
 
 fn load_folder(source: &str, root: &Path, requested: Option<TaskType>, modality: Option<&'static str>) -> Result<Loaded, CliError> {
@@ -379,7 +400,7 @@ fn finish_import(source: &str, dest: &Path, loaded: Loaded, created_at: &str, re
     if task == "classification" {
         task_body["classes"] = json!(class_list(&items));
     } else if task == "multilabel" {
-        let classes: std::collections::BTreeSet<_> = items.iter()
+        let classes: BTreeSet<_> = items.iter()
             .flat_map(|item| item.label.split('|')).filter(|name| !name.is_empty()).collect();
         task_body["classes"] = json!(classes);
     }
@@ -978,6 +999,7 @@ fn items_error(err: Error) -> CliError {
 
 fn read_items(dir: &Path, spec: &DatasetSpec) -> Result<Vec<Item>, CliError> {
     let table = read_items_for_spec(&items_path(dir)?, spec)?;
+    let splits = table.text_column("split");
     let hashes = table.text_column("content_sha256").expect("validated digest column");
     let labels = &table.column("label").expect("validated label column").values;
     table.item_ids().iter().zip(hashes).enumerate().map(|(index, (id, hash))| {
@@ -993,6 +1015,7 @@ fn read_items(dir: &Path, spec: &DatasetSpec) -> Result<Vec<Item>, CliError> {
             hash: hash.clone(),
             label,
             numeric_label,
+            split: splits.map(|values| values[index].clone()),
             ..Item::default()
         })
     }).collect()
@@ -1137,7 +1160,8 @@ fn load_parquet(
     if requested == Some(TaskType::Similarity) {
         return Err(unsupported_table_task("similarity", "Parquet"));
     }
-    let rows = read_parquet_rows(path)?;
+    let label = options.and_then(|columns| columns.label.as_deref()).unwrap_or("label");
+    let rows = read_parquet_table(path, (requested == Some(TaskType::Multilabel)).then_some(label), parquet_value)?;
     if rows.is_empty() {
         return Err(if options.is_some() {
             invalid(format!("parquet source {} has no rows", path.display()))
@@ -1168,8 +1192,23 @@ fn load_parquet(
     Ok(loaded)
 }
 
-/// Read a flat Parquet table into scalar row objects.
+/// Read scalar Parquet rows, allowing UTF-8 string lists only in `label`.
 pub fn read_parquet_rows(path: &Path) -> Result<Vec<Map<String, Value>>, CliError> {
+    read_parquet_rows_with_list_label(path, Some("label"))
+}
+
+/// Read raw rows with an optional multilabel target. Non-finite floats become JSON null.
+pub fn read_parquet_rows_with_list_label(path: &Path, list_label: Option<&str>) -> Result<Vec<Map<String, Value>>, CliError> {
+    read_parquet_table(path, list_label, |field| match field {
+        Field::Float(n) => json!(f64::from(n)),
+        Field::Double(n) => json!(n),
+        other => parquet_value(other),
+    })
+}
+
+fn read_parquet_table(
+    path: &Path, list_label: Option<&str>, decode: impl Fn(Field) -> Value,
+) -> Result<Vec<Map<String, Value>>, CliError> {
     let read_error = |err: &dyn std::fmt::Display| invalid(format!("could not read {}: {err}", path.display()));
     let file = fs::File::open(path).map_err(|err| read_error(&err))?;
     let reader = SerializedFileReader::new(file).map_err(|err| read_error(&err))?;
@@ -1182,14 +1221,45 @@ pub fn read_parquet_rows(path: &Path) -> Result<Vec<Map<String, Value>>, CliErro
         if !names.insert(field.name()) {
             return Err(invalid(format!("duplicate Parquet column {:?}", field.name())));
         }
-        if !parquet_scalar(field) {
+        if !(parquet_scalar(field) || list_label == Some(field.name()) && parquet_string_list(field)) {
             return Err(invalid(format!("unsupported Parquet type for column {:?}", field.name())));
         }
     }
     reader.get_row_iter(None).map_err(|err| read_error(&err))?.map(|row| {
         Ok(row.map_err(|err| read_error(&err))?.into_columns().into_iter()
-            .map(|(name, field)| (name, parquet_value(field))).collect())
+            .map(|(name, field)| (name, decode(field))).collect())
     }).collect()
+}
+
+fn parquet_string_list(field: &Type) -> bool {
+    let info = field.get_basic_info();
+    if field.is_primitive() || info.repetition() == Repetition::REPEATED
+        || !(matches!(info.logical_type_ref(), Some(LogicalType::List)) || info.converted_type() == ConvertedType::LIST)
+    {
+        return false;
+    }
+    let [repeated] = field.get_fields() else { return false };
+    if repeated.get_basic_info().repetition() != Repetition::REPEATED {
+        return false;
+    }
+    let leaf = if repeated.is_primitive() {
+        repeated
+    } else {
+        // Legacy LIST encodings use these group names for struct elements.
+        if repeated.name() == "array" || repeated.name().ends_with("_tuple")
+            || repeated.get_basic_info().converted_type() != ConvertedType::NONE
+        {
+            return false;
+        }
+        let [element] = repeated.get_fields() else { return false };
+        if element.get_basic_info().repetition() == Repetition::REPEATED {
+            return false;
+        }
+        element
+    };
+    let info = leaf.get_basic_info();
+    leaf.is_primitive() && leaf.get_physical_type() == PhysicalType::BYTE_ARRAY
+        && (matches!(info.logical_type_ref(), Some(LogicalType::String)) || info.converted_type() == ConvertedType::UTF8)
 }
 
 fn parquet_scalar(field: &Type) -> bool {
@@ -1228,7 +1298,16 @@ fn parquet_value(field: Field) -> Value {
         Field::ULong(n) => json!(n),
         Field::Float(n) => parquet_float(f64::from(n)),
         Field::Double(n) => parquet_float(n),
-        _ => unreachable!("validated flat Parquet schema"),
+        Field::ListInternal(list) => {
+            // The record reader wraps a two-level LIST's repeated primitive
+            // in a second list. Schema validation rules out actual nested lists.
+            let elements = match list.elements() {
+                [Field::ListInternal(inner)] => inner.elements(),
+                elements => elements,
+            };
+            Value::Array(elements.iter().cloned().map(parquet_value).collect())
+        }
+        _ => unreachable!("validated scalar or string-list Parquet schema"),
     }
 }
 
@@ -1236,15 +1315,15 @@ fn parquet_float(number: f64) -> Value {
     if number.is_finite() { json!(number) } else { non_finite_marker() }
 }
 
-// Flat Parquet rows only admit scalar cells. Reserve an empty array to keep
-// non-finite floats distinct from null until their column role is known.
+// Parquet objects are unsupported. Reserve one to distinguish non-finite
+// floats from null and empty lists until their column role is known.
 fn non_finite_marker() -> Value {
-    Value::Array(Vec::new())
+    Value::Object(Map::new())
 }
 
-// Only use this on cells from the flat Parquet reader.
+// Only use this on cells from the Parquet reader or scalar CSV cells.
 fn is_non_finite(value: &Value) -> bool {
-    matches!(value, Value::Array(elements) if elements.is_empty())
+    matches!(value, Value::Object(map) if map.is_empty())
 }
 
 const MODALITIES: [&str; 4] = ["audio", "image", "tabular", "text"];
@@ -1320,7 +1399,7 @@ fn load_mapped(
         }
         row.retain(|key, _| !used.contains(key.as_str()));
         if let Some(nested) = row.remove("meta") {
-            let Value::Object(mut nested) = nested else {
+            let (false, Value::Object(mut nested)) = (parquet, nested) else {
                 let where_ = if parquet { format!("row {index} item {}", item.id) } else { format!("row {index}") };
                 return Err(invalid(format!("{where_} meta column must be a JSON object")));
             };
@@ -1335,13 +1414,8 @@ fn load_mapped(
         }
         items.push(item);
     }
-    if kind == TaskType::Multilabel && options.split.is_some() {
-        let mut roles = HashMap::new();
-        for item in &items {
-            if roles.insert(&item.hash, &item.split).is_some_and(|prior| prior != &item.split) {
-                return Err(invalid("duplicate multilabel content crosses split roles"));
-            }
-        }
+    if options.split.is_some() {
+        split_duplicates::check(&items, kind == TaskType::Multilabel, modalities.contains_key("text"))?;
     }
     let items = collapse_items(items, &mut warnings, parquet)?;
     let modality = if modalities.len() == 1 {
@@ -1444,6 +1518,9 @@ fn jsonl_item(
     for (modality, column) in modalities {
         let cell = row.get(column).filter(|value| !value.is_null())
             .ok_or_else(|| invalid(format!("{where_} is missing {modality} column {column:?}")))?;
+        if parquet && modality == "tabular" && is_non_finite(cell) {
+            return Err(invalid(format!("{where_} tabular content must be a JSON object")));
+        }
         item.cells.insert(modality.clone(), jsonl_cell(modality, cell, root, &where_)?);
     }
     item.hash = if item.cells.len() == 1 {
@@ -1766,8 +1843,29 @@ pub fn label_indicators(names: &[String], labels: &[String]) -> Result<Vec<bool>
 
 /// Normalize table targets before hashing or scoring.
 pub fn multilabel_cell(raw: &Value, location: &str) -> Result<String, CliError> {
-    let text = raw.as_str().ok_or_else(|| invalid(format!("{location} multilabel target must be a string")))?;
-    Ok(multilabel(text)?.join("|"))
+    match raw {
+        Value::String(text) => Ok(multilabel(text)?.join("|")),
+        Value::Array(items) => {
+            let mut labels = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                let what = format!("{location} multilabel element {index}");
+                let text = item.as_str().ok_or_else(|| invalid(format!("{what} must be a string")))?;
+                reject_controls(text, &what)?;
+                if text.contains('|') {
+                    return Err(invalid(format!("{what} must not contain '|'")));
+                }
+                let label: String = text.trim().nfc().collect();
+                if label.is_empty() {
+                    return Err(invalid(format!("{what} is empty")));
+                }
+                labels.push(label);
+            }
+            labels.sort_unstable();
+            labels.dedup();
+            Ok(labels.join("|"))
+        }
+        _ => Err(invalid(format!("{location} multilabel target must be a string or an array of strings"))),
+    }
 }
 
 /// Normalize a classification target read from a tabular source.
@@ -2095,7 +2193,53 @@ fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<(), CliError
 
 #[cfg(test)]
 mod tests {
-    use super::python_float_repr;
+    use super::{is_non_finite, multilabel_cell, parquet_string_list, parquet_value, python_float_repr};
+    use parquet::record::Field;
+    use parquet::schema::parser::parse_message_type;
+    use serde_json::json;
+
+    #[test]
+    fn multilabel_arrays_share_the_string_encoding() {
+        let encode = |raw| multilabel_cell(&raw, "row 2").unwrap();
+        assert_eq!(encode(json!([])), encode(json!("")));
+        assert_eq!(encode(json!([" urgent ", "bug", "bug"])), encode(json!("bug|urgent")));
+        assert_eq!(encode(json!(["é", " e\u{301} "])), "é");
+        for item in [json!(1), json!(null), json!(["a"]), json!({}), json!(true),
+            json!(""), json!("  "), json!("\ta"), json!("a|b")]
+        {
+            let err = multilabel_cell(&json!(["valid", item]), "row 2").unwrap_err();
+            assert!(err.message.contains("row 2 multilabel element 1"), "{}", err.message);
+        }
+    }
+
+    #[test]
+    fn parquet_non_finite_marker_is_distinct_from_empty_lists_and_nulls() {
+        for n in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for field in [Field::Double(n), Field::Float(n as f32)] {
+                let marker = parquet_value(field);
+                assert!(is_non_finite(&marker));
+                assert!(multilabel_cell(&marker, "row 0").is_err());
+            }
+        }
+        for value in [json!([]), json!(null), json!(0.0)] {
+            assert!(!is_non_finite(&value));
+        }
+    }
+
+    #[test]
+    fn parquet_rejects_other_nested_types() {
+        for field in [
+            "REPEATED BINARY label (UTF8);",
+            "REQUIRED GROUP label { REQUIRED BINARY name (UTF8); }",
+            "OPTIONAL GROUP label (LIST) { REPEATED DOUBLE element; }",
+            "OPTIONAL GROUP label (LIST) { REPEATED GROUP list { REQUIRED GROUP element { REQUIRED BINARY name (UTF8); } } }",
+            "OPTIONAL GROUP label (MAP) { REPEATED GROUP key_value { REQUIRED BINARY key (UTF8); OPTIONAL INT32 value; } }",
+        ] {
+            let schema = parse_message_type(&format!("message schema {{ {field} }}")).unwrap();
+            let column = &schema.get_fields()[0];
+            assert!(!super::parquet_scalar(column) && !parquet_string_list(column), "{field}");
+        }
+    }
 
     #[test]
     fn float_labels_match_python_repr() {

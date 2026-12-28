@@ -4,7 +4,7 @@ mod items;
 
 use items::text_column;
 use scm_data::{ColumnValues, ItemsTable, read_items, write_items};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -734,6 +734,128 @@ fn mapped_import(source: &Path, dest: &Path, flags: &[&str]) -> (i32, String, St
 }
 
 #[test]
+fn split_column_text_duplicates() {
+    let root = scratch();
+    let source = root.join("rows.jsonl");
+    let long = "The museum archivist carefully catalogued every hand painted tile before the exhibition opened to the public on Monday morning.";
+    let edited = long.replace("tile", "vase");
+    let added = long.replace("every", "every restored");
+    for (name, a, b, role, error) in [
+        (
+            "exact",
+            long,
+            long,
+            "test",
+            Some("duplicate content_sha256"),
+        ),
+        (
+            "normalized",
+            "Hello,  World!",
+            "hello world",
+            "val",
+            Some("normalized match"),
+        ),
+        ("edited", long, &edited, "test", Some("Jaccard")),
+        ("added", long, &added, "test", Some("Jaccard")),
+        ("within-train", long, &edited, "train", None),
+        ("short", "cat sat on mat", "dog sat on mat", "test", None),
+        (
+            "boilerplate",
+            long,
+            "The museum archivist bought paper and ink from the local shop.",
+            "test",
+            None,
+        ),
+        ("punctuation", "!!!", "???", "val", None),
+    ] {
+        // Keep a second role present even for the within-train case.
+        let rows = [
+            ("a", a, "train"),
+            ("b", b, role),
+            ("c", "Another example", "val"),
+        ]
+        .map(|(id, text, role)| {
+            serde_json::json!({ "id":id, "text":text, "role":role, "label":"yes" }).to_string()
+        });
+        fs::write(&source, rows.join("\n")).unwrap();
+        let dest = root.join(name);
+        let (code, stdout, stderr) = mapped_import(&source, &dest, &["--split-column=role"]);
+        if let Some(error) = error {
+            assert_eq!(code, 5, "{name}: {stdout}{stderr}");
+            let body = envelope(&stdout, false);
+            assert_eq!(body["error"]["code"], "INVALID_INPUT");
+            let message = body["error"]["message"].as_str().unwrap();
+            for part in [error, "'a' (train)", &format!("'b' ({role})")] {
+                assert!(message.contains(part), "{name}: {message}");
+            }
+            assert!(!dest.exists());
+        } else {
+            assert_eq!(code, 0, "{name}: {stdout}{stderr}");
+            assert_eq!(envelope(&stdout, true)["data"]["n_rows"], 3);
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn split_column_exact_precedes_normalized_matches() {
+    let root = scratch();
+    let source = root.join("rows.jsonl");
+    fs::write(
+        &source,
+        r#"{"text":"same","role":"train","label":"1"}
+{"text":"SAME","role":"test","label":"1"}
+{"text":"same","role":"test","label":"1"}"#,
+    )
+    .unwrap();
+    let dest = root.join("out");
+    for (task, message) in [
+        (
+            "--task=multilabel",
+            "duplicate multilabel content crosses split roles",
+        ),
+        ("--task=regression", "duplicate content_sha256"),
+    ] {
+        assert_invalid_mapping(&source, &dest, &[task, "--split-column=role"], message);
+    }
+    let (code, stdout, stderr) = mapped_import(&source, &dest, &[]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert_eq!(envelope(&stdout, true)["data"]["n_rows"], 2);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn split_column_checks_text_in_mapped_multimodal_parquet() {
+    let root = scratch();
+    let source = root.join("rows.parquet");
+    write_items(
+        &source,
+        &ItemsTable {
+            columns: vec![
+                text_column("item_id", ["a", "b"]),
+                text_column("content_sha256", ["one", "two"]),
+                text_column("caption", ["Straße…", "STRASSE"]),
+                text_column("features", [r#"{"value":1}"#, r#"{"value":2}"#]),
+                text_column("label", ["cat", "dog"]),
+                text_column("role", ["val", "test"]),
+            ],
+        },
+    )
+    .unwrap();
+    assert_invalid_mapping(
+        &source,
+        &root.join("out"),
+        &[
+            "--split-column=role",
+            "--modality=text=caption",
+            "--modality=tabular=features",
+        ],
+        "normalized match",
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn jsonl_import_maps_optional_columns_and_merges_meta() {
     let root = scratch();
     let source = root.join("rows.jsonl");
@@ -784,8 +906,96 @@ fn jsonl_import_maps_optional_columns_and_merges_meta() {
     assert_eq!(code, 0, "{stdout}{stderr}");
     let report = envelope(&stdout, true);
     assert_eq!(report["data"]["labels"], serde_json::json!(["1", "2"]));
+    assert_eq!(report["data"]["train_labels"], json!(["1"]));
+    assert_eq!(report["data"]["test_only_labels"], json!(["2"]));
     assert!(report["data"]["splits"].is_null());
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn inspect_multilabel_jsonl_reports_only_vocabulary_differences() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("rows.jsonl");
+    for (name, test, has_new) in [
+        ("new", "urgent|other", true),
+        ("known", "urgent|bug", false),
+    ] {
+        let dest = root.path().join(name);
+        let rows = [
+            json!({"text":"first", "label":["bug", "urgent"], "role":"train"}),
+            json!({"text":"second", "label":[], "role":"train"}),
+            json!({"text":"third", "label":[" café ", "cafe\u{301}", "bug"], "role":"val"}),
+            json!({"text":"fourth", "label":test, "role":"test"}),
+        ];
+        fs::write(&source, rows.map(|v| v.to_string()).join("\n")).unwrap();
+        let (code, stdout, stderr) = mapped_import(
+            &source,
+            &dest,
+            &["--task=multilabel", "--split-column=role"],
+        );
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        let table = read_items(&dest.join("items.parquet")).unwrap();
+        let last = if has_new {
+            "other|urgent"
+        } else {
+            "bug|urgent"
+        };
+        assert_eq!(
+            table.text_column("label").unwrap(),
+            ["bug|urgent", "", "bug|café", last]
+        );
+
+        let path = dest.to_str().unwrap();
+        let (code, stdout, stderr) = run(&["--json", "dataset", "inspect", path]);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        let report = envelope(&stdout, true);
+        let data = &report["data"];
+        let (code, text, warnings) = run(&["dataset", "inspect", path]);
+        assert_eq!(code, 0, "{text}{warnings}");
+        let training = json!(["bug", "café", "urgent"]);
+        if has_new {
+            assert_eq!(data["labels"], json!(["bug", "café", "other", "urgent"]));
+            assert_eq!(data["train_labels"], training);
+            assert_eq!(data["test_only_labels"], json!(["other"]));
+            let warning = report["warnings"][0].as_str().unwrap();
+            assert!(warning.contains("test-only labels") && warning.contains("other"));
+            assert!(warnings.contains(warning));
+            assert!(text.contains("\ntrain_labels\tbug, café, urgent\n"));
+        } else {
+            assert_eq!(data["labels"], training);
+            assert!(data.get("train_labels").is_none());
+            assert!(data.get("test_only_labels").is_none());
+            assert!(report.get("warnings").is_none());
+            assert!(warnings.is_empty() && !text.contains("train_labels\t"));
+        }
+    }
+}
+
+#[test]
+fn jsonl_rejects_invalid_label_arrays() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("rows.jsonl");
+    let dest = root.path().join("dataset");
+    for (label, message) in [
+        (json!([1]), "must be a string"),
+        (json!([null]), "must be a string"),
+        (json!([["bug"]]), "must be a string"),
+        (json!([""]), "is empty"),
+        (json!(["  "]), "is empty"),
+        (json!(["a|b"]), "must not contain '|'"),
+        (json!(["a\n"]), "control character"),
+    ] {
+        fs::write(&source, json!({"text":"first", "label":label}).to_string()).unwrap();
+        assert_invalid_mapping(&source, &dest, &["--task=multilabel"], message);
+    }
+    fs::write(&source, r#"{"text":"first","label":["bug"]}"#).unwrap();
+    assert_invalid_mapping(
+        &source,
+        &dest,
+        &["--task=classification"],
+        "unsupported label type",
+    );
+    assert_invalid_mapping(&source, &dest, &["--task=regression"], "finite numbers");
 }
 
 #[test]
@@ -874,6 +1084,151 @@ fn assert_invalid_mapping(source: &Path, dest: &Path, flags: &[&str], message: &
     let actual = report["error"]["message"].as_str().unwrap();
     assert!(actual.contains(message), "{report}");
     assert!(!dest.exists());
+}
+
+#[test]
+fn parquet_multilabel_imports_string_lists_only_as_targets() {
+    use parquet::data_type::{ByteArray, ByteArrayType, Int32Type};
+    use parquet::file::writer::SerializedFileWriter;
+    use parquet::schema::parser::parse_message_type;
+    use scm_data::dataset::read_parquet_rows;
+
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("rows.parquet");
+    // The first row has three elements. The second is empty (1), null (0),
+    // or contains one null element (2 for the three-level schema).
+    let write_lists = |column: &str, repeated: &str, max_def: i16, last_def: i16| {
+        let scalar = if column == "feature" { "label" } else { "text" };
+        let schema = parse_message_type(&format!(
+            "message rows {{ REQUIRED BINARY {scalar} (STRING);
+             OPTIONAL GROUP {column} (LIST) {{ REPEATED {repeated} }} }}"
+        ))
+        .unwrap();
+        let mut file = SerializedFileWriter::new(
+            fs::File::create(&source).unwrap(),
+            schema.into(),
+            Default::default(),
+        )
+        .unwrap();
+        let mut group = file.next_row_group().unwrap();
+        let mut scalar = group.next_column().unwrap().unwrap();
+        scalar
+            .typed::<ByteArrayType>()
+            .write_batch(&["first", "second"].map(ByteArray::from), None, None)
+            .unwrap();
+        scalar.close().unwrap();
+        let mut list = group.next_column().unwrap().unwrap();
+        let defs = [max_def, max_def, max_def, last_def];
+        let reps = [0, 1, 1, 0];
+        if repeated.starts_with("INT32") {
+            list.typed::<Int32Type>()
+                .write_batch(&[3, 1, 3], Some(&defs), Some(&reps))
+                .unwrap();
+        } else {
+            list.typed::<ByteArrayType>()
+                .write_batch(
+                    &["urgent", " bug ", "urgent"].map(ByteArray::from),
+                    Some(&defs),
+                    Some(&reps),
+                )
+                .unwrap();
+        }
+        list.close().unwrap();
+        group.close().unwrap();
+        file.close().unwrap();
+    };
+    let three = "GROUP list { OPTIONAL BINARY element (STRING); }";
+    let two = "BINARY element (UTF8);";
+    let flags = ["--task=multilabel"];
+    for (column, repeated, level) in [("label", three, 3), ("tags", two, 2)] {
+        write_lists(column, repeated, level, 1);
+        let rows =
+            scm_data::dataset::read_parquet_rows_with_list_label(&source, Some(column)).unwrap();
+        assert_eq!(rows[0][column], json!(["urgent", " bug ", "urgent"]));
+        assert_eq!(rows[1][column], json!([]));
+        let dest = root.path().join(column);
+        let mapped = ["--task=multilabel", "--label-column=tags"];
+        let args = if column == "label" {
+            &flags[..]
+        } else {
+            &mapped[..]
+        };
+        let (code, stdout, stderr) = mapped_import(&source, &dest, args);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        let table = read_items(&dest.join("items.parquet")).unwrap();
+        assert_eq!(table.text_column("label").unwrap(), ["bug|urgent", ""]);
+    }
+    let dest = root.path().join("invalid");
+    write_lists("label", three, 3, 2);
+    assert_eq!(
+        read_parquet_rows(&source).unwrap()[1]["label"],
+        json!([null])
+    );
+    assert_invalid_mapping(&source, &dest, &flags, "element 0 must be a string");
+    write_lists("label", three, 3, 0);
+    assert!(read_parquet_rows(&source).unwrap()[1]["label"].is_null());
+    assert_invalid_mapping(&source, &dest, &flags, "multilabel target must be");
+    write_lists("label", three, 3, 1);
+    assert_invalid_mapping(
+        &source,
+        &dest,
+        &["--task=classification"],
+        "unsupported Parquet type",
+    );
+    write_lists("label", "INT32 element;", 2, 1);
+    assert_invalid_mapping(&source, &dest, &flags, "unsupported Parquet type");
+    write_lists("feature", three, 3, 1);
+    assert_invalid_mapping(&source, &dest, &flags, "unsupported Parquet type");
+}
+
+#[test]
+fn parquet_non_finite_floats_are_not_empty_label_sets_or_objects() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("rows.parquet");
+    let dest = root.path().join("dataset");
+    let mut table = ItemsTable {
+        columns: vec![
+            text_column("item_id", ["a", "b", "c"]),
+            text_column("content_sha256", ["one", "two", "three"]),
+            text_column("note", ["first", "second", "third"]),
+            text_column("label", ["cat", "dog", "cat"]),
+            scm_data::Column {
+                name: "value".into(),
+                values: ColumnValues::Float(vec![f64::NAN, f64::INFINITY, f64::NEG_INFINITY]),
+            },
+        ],
+    };
+    write_items(&source, &table).unwrap();
+    assert_invalid_mapping(
+        &source,
+        &dest,
+        &["--modality=tabular=value"],
+        "must be a JSON object",
+    );
+    assert_invalid_mapping(
+        &source,
+        &dest,
+        &[
+            "--modality=text=note",
+            "--label-column=value",
+            "--task=multilabel",
+        ],
+        "not a finite number",
+    );
+    let (code, stdout, stderr) = mapped_import(&source, &dest, &[]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let items = read_items(&dest.join("items.parquet")).unwrap();
+    for features in items.text_column("features").unwrap() {
+        assert!(features.contains(r#""value":null"#), "{features}");
+    }
+    table.columns.last_mut().unwrap().name = "meta".into();
+    write_items(&source, &table).unwrap();
+    assert_invalid_mapping(
+        &source,
+        &root.path().join("invalid-meta"),
+        &["--modality=text=note"],
+        "meta column must be a JSON object",
+    );
 }
 
 #[test]

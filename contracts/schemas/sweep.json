@@ -171,6 +171,11 @@
     },
     "decision_threshold": {
       "$ref": "model_manifest.json#/$defs/DecisionThreshold"
+    },
+    "unmet_labels": {
+      "description": "Multilabel classes where the winning trial fell back to 0.5 because no threshold met the target",
+      "type": "array",
+      "items": { "type": "string" }
     }
   },
   "additionalProperties": false

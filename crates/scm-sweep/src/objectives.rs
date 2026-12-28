@@ -185,11 +185,12 @@ fn probe_size(head: &Head, width: usize) -> Result<u64> {
             add("targets", "i4", 4, &[head.n_train]);
         }
         Head::Mlp(head) => {
-            let (hidden, outputs) = head.tensor_dimensions();
-            add("layers.0.weight", "f8", 8, &[hidden, width]);
-            add("layers.0.bias", "f8", 8, &[hidden]);
-            add("layers.1.weight", "f8", 8, &[outputs, hidden]);
-            add("layers.1.bias", "f8", 8, &[outputs]);
+            let mut inputs = width;
+            for (i, outputs) in head.layer_widths().enumerate() {
+                add(&format!("layers.{i}.weight"), "f8", 8, &[outputs, inputs]);
+                add(&format!("layers.{i}.bias"), "f8", 8, &[outputs]);
+                inputs = outputs;
+            }
         }
         Head::Gbdt(head, _) => {
             let (nodes, values, offsets) = head.tensor_dimensions();

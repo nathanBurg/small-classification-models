@@ -113,6 +113,7 @@ pub enum Family {
     },
     Mlp {
         hidden: Vec<usize>,
+        hidden_layers: Vec<usize>,
         epochs: Vec<usize>,
     },
     Rf {
@@ -134,7 +135,11 @@ impl Family {
                 num_leaves: vec![4],
                 min_child_samples: vec![1],
             },
-            "mlp" => Self::Mlp { hidden: vec![4], epochs: vec![20] },
+            "mlp" => Self::Mlp {
+                hidden: vec![4],
+                hidden_layers: vec![1],
+                epochs: vec![20],
+            },
             "rf" => Self::Rf {
                 n_estimators: vec![4],
                 max_depth: vec![3],
@@ -261,6 +266,8 @@ pub struct LeaderboardRow {
     pub trial_id: String,
     pub score: f64,
     pub fold_scores: Vec<f64>,
+    /// Hyperparameters recorded in the ranked trial configuration.
+    pub params: HashMap<String, serde_json::Value>,
 }
 
 pub struct SweepResult {
@@ -330,9 +337,10 @@ struct SegmentationMode {
 
 pub struct Sweeper {
     config: SweepConfig,
+    threshold_target: Option<threshold::Target>,
     segmentation: Option<SegmentationMode>,
     ops: Vec<FeatureOp>,
-    preset_encoder: Option<String>,
+    encoder: EncoderFeatureRef,
     measure_objectives: bool,
     max_memory_mb: Option<u64>,
 }
@@ -341,9 +349,13 @@ impl Sweeper {
     pub fn new(config: SweepConfig) -> Self {
         Self {
             config,
+            threshold_target: None,
             segmentation: None,
             ops: Vec::new(),
-            preset_encoder: None,
+            encoder: EncoderFeatureRef {
+                encoder_id: "precomputed".into(),
+                pooling: Pooling::Mean,
+            },
             measure_objectives: false,
             max_memory_mb: None,
         }
@@ -468,6 +480,12 @@ impl Sweeper {
         };
         let mut ran = Vec::new();
         let mut trials = Vec::new();
+        let scoring = Scoring {
+            task,
+            metric,
+            class_indices: class_indices.as_deref(),
+            threshold_target: self.threshold_target.as_ref(),
+        };
         let token = scm_models::ops_cache_token(&self.ops).map_err(model)?;
         // This cache lives for one embedding table, so the dataset and encoder are implicit.
         let mut cache = FeatureCache {
@@ -485,7 +503,7 @@ impl Sweeper {
             if cancelled() {
                 return Ok(FitOutcome::Cancelled);
             }
-            let mut trial_config = trial_config(spec, &self.ops, self.preset_encoder.as_deref());
+            let mut trial_config = trial_config(spec, &self.ops, &self.encoder);
             if portable && task != Task::Multilabel {
                 // The config identifies the Python plan slot. TrialResult.runtime
                 // records the implementation that actually ran it.
@@ -528,9 +546,13 @@ impl Sweeper {
                 }
             }
             let seed = trial_seed(self.config.seed, if portable { index } else { ran.len() })?;
-            let mut run = run_trial(data, spec, (next_id, seed), &folds, (task, metric, class_indices.as_deref()), &mut cache, refit_split);
+            let mut run = run_trial(data, spec, (next_id, seed), &folds, scoring, &mut cache, refit_split);
             next_id += 1;
             let mut trial = trial_result(splits, &run, trial_config, digest, seed)?;
+            if let Some(thresholds) = run.label_thresholds.take() {
+                trial.label_thresholds = Some(thresholds.cuts);
+                trial.unmet_labels = thresholds.unmet;
+            }
             if self.measure_objectives && trial.status == TrialStatus::Ok {
                 let measured = (|| {
                     let row = refit.first().copied().ok_or_else(|| invalid("head probe needs a training row"))?;
@@ -568,6 +590,7 @@ impl Sweeper {
                 trial_id: trials[slot].trial_id.clone(),
                 score: ran[slot].score,
                 fold_scores: ran[slot].folds.clone(),
+                params: trials[slot].config.params.clone(),
             })
             .collect();
         let (summary, best, features) = if let Some(&slot) = order.first() {
@@ -607,7 +630,7 @@ enum Spec {
     Rf(usize, usize, Option<usize>),
     Xgboost(usize, usize, Option<usize>),
     Lightgbm(usize, usize, usize, Option<usize>),
-    Mlp(usize, usize, Option<usize>),
+    Mlp(usize, usize, usize, Option<usize>),
 }
 
 const APP_BASELINE_SVC_C: u32 = 10;
@@ -655,7 +678,7 @@ struct Ran {
     utility: f64,
     folds: Vec<f64>,
     metrics: BTreeMap<String, Vec<f64>>,
-    label_thresholds: Option<Vec<f64>>,
+    label_thresholds: Option<multilabel::Thresholds>,
     error: Option<(TrialStatus, String)>,
     holdout_metrics: Option<std::collections::BTreeMap<String, f64>>,
     fit_seconds: Option<f64>,
@@ -687,8 +710,12 @@ fn expand_for_task(config: &SweepConfig, task: Task, max_memory_mb: Option<u64>)
                     }
                 }
             }
-            Family::Mlp { hidden, epochs } => {
-                grid.extend(epochs.iter().flat_map(|&epochs| hidden.iter().map(move |&hidden| Spec::Mlp(hidden, epochs, max_bytes))));
+            Family::Mlp { hidden, hidden_layers, epochs } => {
+                for &epochs in epochs {
+                    for &width in hidden {
+                        grid.extend(hidden_layers.iter().map(|&depth| Spec::Mlp(width, depth, epochs, max_bytes)));
+                    }
+                }
             }
             Family::Rf { n_estimators, max_depth } | Family::Xgboost { n_estimators, max_depth } => {
                 let spec = if matches!(family, Family::Rf { .. }) { Spec::Rf } else { Spec::Xgboost };
@@ -839,15 +866,29 @@ fn query_grouped_folds(queries: &[String], n_splits: usize) -> Result<Vec<(Vec<u
     Ok(folds_from_buckets(&buckets))
 }
 
+#[derive(Clone, Copy)]
+struct Scoring<'a> {
+    task: Task,
+    metric: &'a str,
+    class_indices: Option<&'a [i32]>,
+    threshold_target: Option<&'a threshold::Target>,
+}
+
 fn run_trial(
     data: &Dataset,
     spec: &Spec,
     (index, seed): (usize, u64),
     folds: &[(Vec<usize>, Vec<usize>)],
-    (task, metric, class_indices): (Task, &str, Option<&[i32]>),
+    scoring: Scoring<'_>,
     cache: &mut FeatureCache<'_>,
     (refit, holdout_test): (&[usize], Option<&[usize]>),
 ) -> Ran {
+    let Scoring {
+        task,
+        metric,
+        class_indices,
+        threshold_target,
+    } = scoring;
     let mut metrics = BTreeMap::<String, Vec<f64>>::new();
     let mut holdout_metrics = None;
     let mut fit_seconds = 0.0;
@@ -916,7 +957,7 @@ fn run_trial(
         }
     }
     let label_thresholds = if let Labels::Multilabel { y, names } = &data.labels {
-        match multilabel::validate(y, names, folds, &validation, &mut metrics) {
+        match multilabel::validate(y, names, folds, &validation, threshold_target, &mut metrics) {
             Ok(cuts) => Some(cuts),
             Err(err) => return failed(index, spec, err.to_string()),
         }
@@ -1016,9 +1057,10 @@ fn fit_rows(spec: &Spec, data: &Dataset, rows: &[usize], features: Option<&Pipel
             .map(|head| Head::Gbdt(head, "xgboost"))
             .map_err(model)
         }
-        Spec::Mlp(hidden, epochs, max_bytes) => {
+        Spec::Mlp(hidden, hidden_layers, epochs, max_bytes) => {
             let trainer = MlpTrainer {
                 hidden: *hidden,
+                hidden_layers: *hidden_layers,
                 epochs: *epochs,
                 max_bytes: *max_bytes,
                 ..MlpTrainer::default()
@@ -1509,7 +1551,7 @@ fn trial_id(index: usize) -> String {
     format!("t-{index:04}")
 }
 
-fn trial_config(spec: &Spec, ops: &[FeatureOp], preset_encoder: Option<&str>) -> TrialConfig {
+fn trial_config(spec: &Spec, ops: &[FeatureOp], encoder: &EncoderFeatureRef) -> TrialConfig {
     let (family, params) = match spec {
         Spec::LinearSvc(c) => (ModelFamily::LinearSvc, one_param("C", serde_json::json!(c))),
         Spec::LinearSvr(c) => (ModelFamily::LinearSvr, one_param("C", serde_json::json!(c))),
@@ -1529,10 +1571,13 @@ fn trial_config(spec: &Spec, ops: &[FeatureOp], preset_encoder: Option<&str>) ->
                 ("min_child_samples".into(), serde_json::json!(minimum)),
             ]),
         ),
-        Spec::Mlp(hidden, epochs, _) => (
-            ModelFamily::Mlp,
-            HashMap::from([("hidden".into(), serde_json::json!(hidden)), ("epochs".into(), serde_json::json!(epochs))]),
-        ),
+        Spec::Mlp(hidden, depth, epochs, _) => {
+            let mut params = HashMap::from([("hidden".into(), serde_json::json!(hidden)), ("epochs".into(), serde_json::json!(epochs))]);
+            if *depth != 1 {
+                params.insert("hidden_layers".into(), serde_json::json!(depth));
+            }
+            (ModelFamily::Mlp, params)
+        }
         Spec::Rf(trees, depth, _) | Spec::Xgboost(trees, depth, _) => (
             if matches!(spec, Spec::Rf(..)) { ModelFamily::Rf } else { ModelFamily::Xgboost },
             std::collections::HashMap::from([("n_estimators".into(), serde_json::json!(trees)), ("max_depth".into(), serde_json::json!(depth))]),
@@ -1544,10 +1589,7 @@ fn trial_config(spec: &Spec, ops: &[FeatureOp], preset_encoder: Option<&str>) ->
     };
     TrialConfig {
         features: FeatureConfig {
-            encoders: vec![EncoderFeatureRef {
-                encoder_id: preset_encoder.unwrap_or("precomputed").into(),
-                pooling: Pooling::Mean,
-            }],
+            encoders: vec![encoder.clone()],
             fusion: FusionMethod::None,
             ops: ops.to_vec(),
         },
@@ -1578,9 +1620,6 @@ fn trial_result(splits: &str, trial: &Ran, trial_config: TrialConfig, digest: St
     if let Some((_, error)) = &trial.error {
         parsed["error"] = serde_json::Value::String(error.clone());
     } else {
-        if let Some(cuts) = &trial.label_thresholds {
-            parsed["label_thresholds"] = serde_json::to_value(cuts)?;
-        }
         if let Some(metrics) = &trial.holdout_metrics {
             parsed["holdout_metrics"] = serde_json::to_value(metrics)?;
         }
@@ -1889,12 +1928,83 @@ mod budget_tests {
             token: String::new(),
             fitted: HashMap::new(),
         };
-        for spec in [Spec::Mlp(4, 20, None), Spec::Lightgbm(4, 4, 1, None), Spec::Xgboost(4, 3, None)] {
-            let trial = run_trial(&data, &spec, (0, 0), &folds, (Task::Classification, "accuracy", None), &mut cache, (&[0, 1, 2, 3], None));
+        for spec in [Spec::Mlp(4, 1, 20, None), Spec::Lightgbm(4, 4, 1, None), Spec::Xgboost(4, 3, None)] {
+            let scoring = Scoring {
+                task: Task::Classification,
+                metric: "accuracy",
+                class_indices: None,
+                threshold_target: None,
+            };
+            let trial = run_trial(&data, &spec, (0, 0), &folds, scoring, &mut cache, (&[0, 1, 2, 3], None));
             let (_, error) = trial.error.unwrap();
             assert!(error.contains("single-class training fold"), "{error}");
             assert!(fit_rows(&spec, &data, &[0, 1, 2, 3], None, 0).is_ok());
         }
+    }
+
+    #[test]
+    fn mlp_depth_grid_ranks_sizes_and_refits_the_winner() {
+        let rows = [[-1., -1.], [1., -1.], [-1., 1.], [1., 1.]];
+        let data = Dataset {
+            x: rows.as_flattened().repeat(4),
+            width: 2,
+            labels: Labels::Class {
+                y: [0, 1, 1, 0].repeat(4),
+                names: vec!["a".into(), "b".into()],
+            },
+        };
+        let config = SweepConfig {
+            families: vec![Family::Mlp {
+                hidden: vec![8],
+                hidden_layers: vec![1, 2, 3],
+                epochs: vec![20],
+            }],
+            seed: 1,
+            ..probability_config(Some("accuracy"))
+        };
+        let result = Sweeper::new(config).with_full_metrics().fit(&data).unwrap();
+        assert_eq!(result.leaderboard.len(), 3);
+        assert!(result.leaderboard.windows(2).all(|rows| rows[0].score >= rows[1].score));
+        for row in &result.leaderboard {
+            let trial = &result.trials[row.trial_index];
+            assert_eq!(row.params, trial.config.params);
+            assert_eq!(row.params.get("hidden_layers").and_then(|v| v.as_u64()), [None, Some(2), Some(3)][row.trial_index]);
+            assert_eq!(trial.head_bytes, Some([872, 1704, 2544][row.trial_index]));
+        }
+
+        let winner = &result.leaderboard[0];
+        assert!(winner.trial_index > 0, "{:?}", result.leaderboard);
+        let best = result.best.as_ref().unwrap();
+        let dir = std::env::temp_dir().join(format!("scm-depth-winner-{}", std::process::id()));
+        let stamp = scm_models::ArtifactStamp {
+            created_at: "2026-01-15T12:00:00Z".into(),
+            fingerprint: "ab".repeat(32),
+            dataset: "depth".into(),
+            version: format!("sha256:{}", "cd".repeat(32)),
+        };
+        write_head(&dir, best, &stamp, None, None, None).unwrap();
+        let model = scm_models::Model::load(&dir).unwrap();
+        let saved = model.predict((&rows).into()).unwrap();
+        let Head::Mlp(best) = best else { unreachable!() };
+        assert_eq!(saved, best.predict(rows.as_flattened(), 2).unwrap());
+        let mut config = model.manifest.head;
+        assert_eq!(config.params["hidden_layers"], winner.params["hidden_layers"]);
+        let sample = class_sample(&data, &(0..16).collect::<Vec<_>>(), data.x.clone(), 2).unwrap();
+        let seed = result.trials[winner.trial_index].seed;
+        let Head::Mlp(refit) = learning_curve::Refit::new(&config).unwrap().fit(&sample, seed, 0).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(saved, refit.predict(rows.as_flattened(), 2).unwrap());
+        for (key, bad) in [
+            ("hidden_layers", serde_json::json!(0)),
+            ("hidden_layers", serde_json::json!(1.5)),
+            ("activations", serde_json::json!(["relu"])),
+        ] {
+            let original = config.params.insert(key.into(), bad).unwrap();
+            assert!(learning_curve::Refit::new(&config).is_err());
+            config.params.insert(key.into(), original);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1909,6 +2019,7 @@ mod budget_tests {
             families: vec![
                 Family::Mlp {
                     hidden: vec![100_000],
+                    hidden_layers: vec![1],
                     epochs: vec![20],
                 },
                 Family::Ridge { alpha: vec![1.] },
@@ -1931,13 +2042,25 @@ mod budget_tests {
         // This grid point fits within 1 MiB on each fold but exceeds it at refit.
         sweeper.config.families[0] = Family::Mlp {
             hidden: vec![12_000],
+            hidden_layers: vec![1],
             epochs: vec![1],
         };
-        let refit = sweeper.with_full_metrics().fit(&data).unwrap();
+        let mut sweeper = sweeper.with_full_metrics();
+        let refit = sweeper.fit(&data).unwrap();
         assert_eq!(refit.trials[0].status, TrialStatus::Failed);
         let error = refit.trials[0].error.as_deref().unwrap();
         assert!(error.starts_with("refit failed:") && error.contains("exceeds cap 1048576 bytes"), "{error}");
         assert_eq!(refit.summary.as_ref().unwrap().best_trial_id, "t-0001");
+
+        sweeper.config.families = vec![Family::Mlp {
+            hidden: vec![512],
+            hidden_layers: vec![1, 2],
+            epochs: vec![1],
+        }];
+        let capped = sweeper.fit(&data).unwrap();
+        assert_eq!(capped.trials[0].status, TrialStatus::Ok);
+        assert_eq!(capped.trials[1].status, TrialStatus::Failed);
+        assert!(capped.trials[1].error.as_deref().unwrap().contains("exceeds cap 1048576 bytes"));
     }
 
     #[test]

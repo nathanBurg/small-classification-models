@@ -95,6 +95,45 @@ fn numpy_parity() {
     fs::remove_dir_all(scratch).unwrap();
 }
 
+#[test]
+fn depth_round_trips_classification_and_regression() {
+    let x = [[-2.; 4], [-1.; 4], [1.; 4], [2.; 4]].concat();
+    let sample = sample(x, &[0., 0., 2., 2.], 3);
+    let rows = ndarray::ArrayView2::from_shape((4, 4), &sample.x).unwrap();
+    let dir = std::env::temp_dir().join(format!("scm-mlp-depth-{}", std::process::id()));
+    for hidden_layers in 1..=3 {
+        let trainer = MlpTrainer {
+            hidden_layers,
+            ..Default::default()
+        };
+        let classifier = trainer.fit(&sample, 0).unwrap();
+        let regressor = trainer.fit_reg(&sample.x, &[-2., -1., 1., 2.], 4, 0).unwrap();
+        for (head, outputs) in [(classifier, 3), (regressor, 1)] {
+            assert_eq!(head.tensor_dimensions(), (trainer.hidden, outputs));
+            write_mlp_artifact(&dir, &head, &stamp()).unwrap();
+            let model = Model::load(&dir).unwrap();
+            let verified = scm_models::verify_artifact(&dir).unwrap();
+            assert_eq!(verified.artifact_id, model.manifest.artifact_id);
+            let params = &verified.head.params;
+            assert_eq!(params["activations"], serde_json::json!(vec!["relu"; hidden_layers]));
+            assert_eq!(
+                params.get("hidden_layers").map(integer),
+                (hidden_layers > 1).then_some(hidden_layers)
+            );
+            let pred = head.predict(&sample.x, 4).unwrap();
+            assert_eq!(pred, model.predict(rows).unwrap());
+            assert_eq!(pred, Model::load_for_predict(&dir).unwrap().predict(rows).unwrap());
+            if outputs == 3 {
+                assert_eq!(pred.labels, ["0", "0", "2", "2"]);
+                assert!(pred.scores.iter().all(|p| p[1] == 0.0));
+            } else {
+                assert!(pred.scores[0][0] < -1.0 && pred.scores[3][0] > 1.0);
+            }
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 fn close(actual: impl Iterator<Item = f64>, expected: &Value) -> f64 {
     let actual: Vec<_> = actual.collect();
     let expected = floats(expected);
@@ -192,6 +231,23 @@ fn deterministic_and_invalid_inputs() {
         }
         .fit(&sample, 0)
         .is_err()
+    );
+    for hidden_layers in [0, usize::MAX] {
+        assert!(MlpTrainer { hidden_layers, ..trainer }.fit(&sample, 0).is_err());
+    }
+    let deep = MlpTrainer {
+        hidden_layers: 2,
+        ..trainer
+    };
+    let init = MlpInit {
+        w1: vec![0.; 32],
+        w2: vec![0.; 16],
+    };
+    assert!(
+        deep.fit_from_init(&sample, init)
+            .unwrap_err()
+            .to_string()
+            .contains("one hidden layer")
     );
     assert!(trainer.fit_reg(&sample.x, &[0., f64::INFINITY], 4, 0).is_err());
     let labels = std::mem::replace(&mut sample.y, vec![0; 2]);

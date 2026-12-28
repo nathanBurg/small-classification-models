@@ -1,11 +1,12 @@
-//! `scm evaluate` scores an artifact on embeddings, raw tabular data, or imported text.
+//! `scm evaluate` scores an artifact on embeddings, raw tabular data, or an imported dataset.
 #[path = "evaluate_text.rs"]
-mod text;
+mod imported;
 
 use scm_core::CliError;
 use scm_core::types::TaskType;
 use scm_data::dataset::{
-    read_csv_rows, read_excluded, read_items_table, read_parquet_rows, tabular_label,
+    read_csv_rows, read_excluded, read_items_table, read_parquet_rows_with_list_label,
+    tabular_label,
 };
 use scm_models::Model;
 use serde_json::{Map, Value, json};
@@ -49,14 +50,12 @@ pub fn run(model: &str, data: &str, opts: Run<'_>) -> Result<Value, CliError> {
     let Run {
         threads,
         latency,
-        model_dir: encoder_dir,
-        cache,
-        registry,
         json_mode,
+        ..
     } = opts;
     let _threads = limit(threads.or(latency.then_some("1")))?;
     let model_dir = resolve(Path::new(model))?;
-    let loaded = Model::load(&model_dir).map_err(model_err)?;
+    let loaded = Model::load_for_evaluate(&model_dir).map_err(model_err)?;
     if loaded.manifest.encoders.len() != 1 {
         return Err(CliError::new(
             "NOT_IMPLEMENTED",
@@ -71,7 +70,11 @@ pub fn run(model: &str, data: &str, opts: Run<'_>) -> Result<Value, CliError> {
         )
         .with_hint("Check that the path exists and is readable"));
     }
-    let csv = dataset.join("data.csv");
+    let csv = if !loaded.has_tabular_state() && dataset.ends_with("data.csv") && dataset.is_file() {
+        dataset.to_owned()
+    } else {
+        dataset.join("data.csv")
+    };
     let task = loaded.manifest.task.task_type.name();
     let (table, raw, embedded, skipped, mut probe) = if csv.is_file() {
         if latency {
@@ -80,16 +83,8 @@ pub fn run(model: &str, data: &str, opts: Run<'_>) -> Result<Value, CliError> {
             ));
         }
         (read_table(&csv)?, Vec::new(), 0, 0, None)
-    } else if text::matches(&loaded, dataset)? {
-        let encoded = text::encode(
-            &loaded,
-            dataset,
-            encoder_dir,
-            cache,
-            registry,
-            latency,
-            json_mode,
-        )?;
+    } else if let Some(spec) = imported::non_tabular_spec(dataset)? {
+        let encoded = imported::encode(&loaded, dataset, &spec, &opts)?;
         (
             encoded.table,
             Vec::new(),
@@ -134,13 +129,7 @@ pub fn run(model: &str, data: &str, opts: Run<'_>) -> Result<Value, CliError> {
         TaskType::Multilabel => multilabel(&loaded, &table)?,
         TaskType::Classification => classify(&loaded, &table)?,
         TaskType::Regression if raw.is_empty() => regress(&loaded, &table)?,
-        _ => {
-            return Err(CliError::new(
-                "NOT_IMPLEMENTED",
-                format!("evaluate does not score {task} yet"),
-            )
-            .with_hint("Pass a classification model"));
-        }
+        _ => return Err(unsupported(task)),
     };
     let mut body = json!({
         "command": "evaluate",
@@ -172,6 +161,14 @@ pub fn run(model: &str, data: &str, opts: Run<'_>) -> Result<Value, CliError> {
     Ok(body)
 }
 
+fn unsupported(task: &str) -> CliError {
+    CliError::new(
+        "NOT_IMPLEMENTED",
+        format!("evaluate does not score {task} yet"),
+    )
+    .with_hint("Pass a classification model")
+}
+
 type Row = Map<String, Value>;
 
 fn raw_table(path: &Path, task: TaskType) -> Result<(Vec<Row>, Vec<String>), CliError> {
@@ -198,7 +195,10 @@ fn raw_table(path: &Path, task: TaskType) -> Result<(Vec<Row>, Vec<String>), Cli
     let ext = path.extension().unwrap_or_default().to_ascii_lowercase();
     let mut rows = match ext.to_str() {
         Some("csv") if path.is_file() => read_csv_rows(path)?,
-        Some("parquet") if path.is_file() => read_parquet_rows(path)?,
+        Some("parquet") if path.is_file() => read_parquet_rows_with_list_label(
+            path,
+            (task == TaskType::Multilabel).then_some("label"),
+        )?,
         _ => {
             return Err(invalid(format!(
                 "{} is not a CSV or Parquet table",
@@ -309,7 +309,10 @@ fn classify(model: &Model, table: &Table) -> Result<Score, CliError> {
     let names = classes(model);
     let mut unknown = BTreeSet::new();
     let mut y_true = Vec::with_capacity(table.labels.len());
-    for label in &table.labels {
+    for (row, label) in table.labels.iter().enumerate() {
+        if label.is_empty() {
+            return Err(invalid(format!("row {row} classification label is empty")));
+        }
         match names.iter().position(|name| name == label) {
             Some(index) => y_true.push(index as i32),
             None => {

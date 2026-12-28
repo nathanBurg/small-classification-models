@@ -12,7 +12,13 @@ Use SCM for tasks such as routing, intent classification, or document tagging wh
 
 ## Install
 
-Build from the repository root with `cargo build --locked -p scm-cli`. Put `target/debug` on your PATH so `scm --help` shows the Rust commands. See [installation notes](../../docs/install.md) and the [command reference](reference.md).
+Install the prebuilt Rust CLI and add `~/.local/bin` to your PATH.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nathanBurg/small-classification-models/main/scripts/install.sh | sh
+```
+
+To build from source, run `cargo build --locked -p scm-cli` from the repository root. Put `target/debug` on your PATH so `scm --help` shows the Rust commands. See [installation notes](../../docs/install.md) and the [command reference](reference.md).
 
 ## Core loop
 

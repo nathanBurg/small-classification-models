@@ -391,7 +391,7 @@ pub use crate::SVC_KERNEL_MAX_ROWS;
 /// A pruned `svc` entry for the sweep log when SVC is left out of the candidates.
 fn svc_excluded_trial(sweeper: &crate::Sweeper, rows: u32, index: usize) -> Result<scm_core::TrialResult> {
     let spec = crate::Spec::AppBaselineSvc;
-    let config = crate::trial_config(&spec, &sweeper.ops, sweeper.preset_encoder.as_deref());
+    let config = crate::trial_config(&spec, &sweeper.ops, &sweeper.encoder);
     let digest = crate::trial_digest(&config)?;
     let reason = crate::svc_exclusion_reason(format_args!("the refit uses {rows} patch rows"));
     let run = crate::unranked(index, &spec, scm_core::TrialStatus::Pruned, reason);
@@ -573,11 +573,14 @@ pub fn fit_grouped(args: &crate::SweepArgs<'_>, table: &PatchTable, groups: &Pat
     })
     .with_feature_ops(ops)
     .with_segmentation(table.class_indices.clone(), refit_rows);
-    sweeper.preset_encoder = Some(if table.pixel_features == PixelFeatures::FiltersDinov2 {
+    sweeper.encoder.encoder_id = if table.pixel_features == PixelFeatures::FiltersDinov2 {
         "filters+dinov2".into()
     } else {
         table.encoder.clone()
-    });
+    };
+    if table.pixel_features != PixelFeatures::Filters {
+        sweeper.encoder.pooling = scm_core::Pooling::PatchGrid;
+    }
     sweeper.max_memory_mb = max_memory_mb;
 
     let _memory_limit = crate::resources::MemoryLimit::apply(max_memory_mb)?;

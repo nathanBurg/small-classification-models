@@ -340,6 +340,10 @@ mod ort {
             assert_eq!(trial["cv"]["splits"], "image_grouped");
             assert_eq!(trial["status"], "ok");
             assert_eq!(trial["encoder_fingerprints"][0], fingerprint);
+            assert_eq!(
+                trial["config"]["features"]["encoders"][0]["pooling"],
+                "patch_grid"
+            );
             for metric in [
                 "miou",
                 "iou_2",
@@ -698,6 +702,20 @@ fn sweep_then_predict_original_index_masks() {
     ];
     run_with_cache(&args, 0, Some(&cache));
     let model = out.join("model");
+    for (dest, status) in [
+        ("./relative", 0),
+        ("./new/./masks", 5),
+        ("./new/../other", 5),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_scm"))
+            .current_dir(root)
+            .args(["predict", "--model=out/model", "--cache=cache"])
+            .args(["--out", dest])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+    }
+    assert!(root.join("relative/predictions.json").is_file());
     let predict = |dest: &str, extra: &[&str], code| {
         let dest = root.join(dest);
         let mut args = vec![

@@ -2,6 +2,7 @@
 
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+use unicode_categories::UnicodeCategories;
 use unicode_normalization::UnicodeNormalization;
 
 #[derive(Debug, Error)]
@@ -195,6 +196,32 @@ pub fn content_hash_text(text: &str) -> String {
     hex::encode(hash)
 }
 
+/// Build a caseless NFC key for duplicate detection, ignoring punctuation and
+/// collapsing whitespace. Symbols (including emoji) and accents are significant.
+pub fn text_comparison_key(text: &str) -> String {
+    let mut key = String::with_capacity(text.len());
+    let mut space = false;
+    for ch in text.nfd().flat_map(char::to_lowercase) {
+        if ch.is_whitespace() {
+            space = !key.is_empty();
+        } else if !ch.is_punctuation() {
+            if space {
+                key.push(' ');
+                space = false;
+            }
+            // Uppercase the lowercase form so expansions such as ß/ẞ -> SS
+            // and both Greek sigmas compare alike. Default caseless matching
+            // keeps dotless i distinct from I.
+            if ch == 'ı' {
+                key.push(ch);
+            } else {
+                key.extend(ch.to_uppercase());
+            }
+        }
+    }
+    key.nfc().collect()
+}
+
 pub fn dataset_version(items: &[serde_json::Value]) -> Result<String, FingerprintError> {
     for (idx, item) in items.iter().enumerate() {
         if item.get("item_id").and_then(|v| v.as_str()).is_none() {
@@ -318,6 +345,19 @@ mod tests {
     fn test_content_hash_bytes() {
         let hash = content_hash_bytes(b"hello world");
         assert_eq!(hash.len(), 64);
+    }
+
+    #[test]
+    fn normalized_keys_preserve_meaningful_unicode() {
+        let key = text_comparison_key;
+        assert_eq!(key("  «Straße»　CAFÉ… "), key("STRASSE cafe\u{301}"));
+        assert_eq!(key("οσ"), key("ΟΣ"));
+        assert_eq!(key("ος"), key("ΟΣ"));
+        assert_ne!(key("ı"), key("i"));
+        assert_ne!(key("a ≠ b"), key("a = b"));
+        assert_ne!(key("❤️"), key("💚"));
+        assert_ne!(key("é"), key("e"));
+        assert_eq!(key("!!!…? "), "");
     }
 
     #[test]

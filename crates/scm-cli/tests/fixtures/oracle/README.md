@@ -39,3 +39,13 @@ The folder import and path validation snapshots cover Unicode filenames and syml
 
 Text and fusion sweep parity and MLP and booster winner exports use the built
 Rust CLI, scikit-learn, LightGBM 4.6.0, and xgboost-cpu 3.4.1.
+
+The full-zoo sweep cases use at least 50 training rows. Size-dependent metrics,
+rankings, and tensor headers for the enlarged cases in `sweep_objectives`,
+`sweep_stream`, `sweep_zoo`, `sweep_zoo_text`, and `sweep_split.zoo_runs`
+were captured with the pre-guard Rust CLI at `edcfa05`. The split fixture
+also checks refit predictions against scikit-learn ridge after standardization
+and whitened PCA. Its original twelve-row Python booster scores are exercised
+with explicit families. The LightGBM export cases retain their original Python
+prediction vectors. Train plan fingerprints include the guarded family names.
+Completing the single ridge candidate exhausts the small regression grid.

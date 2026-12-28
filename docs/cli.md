@@ -22,6 +22,7 @@ without cached or supplied embeddings returns `NOT_IMPLEMENTED`.
 
 Each line starts with a subcommand to pass to the Rust binary. Use
 `target/debug/scm <command> --help` for command-specific options.
+All commands that accept `--out` treat `./out/x` and `out/x` identically.
 
 ```text
 serve MODEL                 Serve one saved model over local HTTP
@@ -141,9 +142,9 @@ respectively. Patch images must already be cached. For caches without original
 dimensions, pass image paths or rerun `scm embed` to record the dimensions.
 
 `--out` must be a new or empty directory, and the path itself must not be a
-symlink. `--out` is rejected with exit 5 (`INVALID_INPUT`) if it contains a
-`.` or `..` path component, checked before touching the filesystem; for
-example, `--out new/../occupied` does not reach `occupied`. Absolute paths
+symlink. After stripping a leading `./`, SCM rejects any remaining `.` or
+`..` path component with exit 5 (`INVALID_INPUT`) before touching the filesystem.
+For example, `--out new/../occupied` does not reach `occupied`. Absolute paths
 are allowed. Symlinks in ancestor directories are allowed, as in normal Unix
 behavior (macOS `/tmp` is a symlink), so `--out lnk/masks` writes into the
 symlink target. The path rules, duplicate ids, and every input are checked
@@ -249,8 +250,25 @@ exactly one of `audio`, `image`, `tabular`, or `text` must be present.
 Image and audio paths are relative to the source file's directory. Unmapped
 columns are stored in `meta` and take precedence over keys in a `meta`
 object column. Parquet uses these mappings when any mapping flag is passed.
+With `--split-column`, import rejects identical `content_sha256` values across roles
+(exit 5, `INVALID_INPUT`). For text, including mapped text in multimodal rows,
+it also rejects equal nonempty text after folding case, stripping Unicode
+punctuation, and collapsing whitespace. For texts with at least 32 distinct
+five-character substrings, import checks up to 256 candidates per row in each
+compared role and rejects pairs with Jaccard similarity of at least 0.85. This limit can
+miss similar pairs in highly repetitive datasets. These checks compare different
+roles only. Image, audio, and tabular inputs use the exact whole-item hash.
+Plain tabular CSV and unmapped Parquet inputs have no split role column.
+
+For classification and multilabel datasets, `dataset inspect` lists all
+labels, including those seen only in `test` rows. If `--split-column` identifies
+any test-only labels, inspect warns that the trained model excludes them and
+shows `train_labels` (the sorted labels from `train` and `val` rows). In this
+case `--json` includes both `train_labels` and `test_only_labels` in `data`.
+
 The Rust importer rejects `--task similarity` for CSV, JSONL, and Parquet.
 Parquet columns can contain UTF-8 strings, integers, floats, booleans, and nulls.
+Multilabel targets can also contain lists of UTF-8 strings.
 Default tabular import stores typed feature values and converts non-finite
 float features to null. Inspect requires a single modality for JSONL and
 Parquet datasets, matching Python.
@@ -479,8 +497,8 @@ on Windows) or on Python KeyboardInterrupt.
 ```text
 scm train DATASET [--preset NAME] [--out DIR] [--folds N] [--seed N]
     [--batch-size N] [--device NAME] [--modality NAME] [--task TASK]
-    [--time-budget DUR] [--max-trials N] [--max-threads N] [--max-memory SIZE]
-    [--json] [--detach]
+    [--time-budget DUR] [--max-trials N] [--max-threads N] [--max-memory SIZE] [--deep-mlp]
+    [--threshold-target fpr<=NUMBER|precision>=NUMBER] [--json] [--detach]
 ```
 
 Pass a labeled CSV or Parquet file, such as `data.csv`. Train imports the
@@ -489,20 +507,26 @@ the model under `--out/model`. For an already imported dataset or a directory
 of precomputed features in `data.csv`, see [sweep](#rust-scm-sweep).
 `--out` defaults to `sweeps/<preset>`.
 
-Train shares the `app_baseline` preset with sweep. Defaults are 5 folds,
+Train shares the [row-count guard and family grids](#rust-scm-sweep) of the
+`app_baseline` preset with sweep. Defaults are 5 folds,
 seed 42, batch size 16, device `auto`, and task `auto`. The task parser
 accepts `auto`, `classification`, `multilabel`, `regression`, `similarity`, and
 `quality-scoring`. Similarity reaches the unimplemented text-pair
 encoding path. Anomaly detection is rejected during task validation.
 Help lists `--stub-encoder`, which tabular training rejects.
+The resume fingerprint includes the resolved family grid. To retrain a
+pre-guard run with fewer than 50 training rows, use a fresh `--out` directory.
 
 ### Multi-label classification
 
-Use `--task multilabel` explicitly. CSV, JSONL and Parquet imports take a
-string in `label` (or the mapped label column). Separate labels with `|`.
-An empty or blank string means no active labels. Nulls, control characters
-and empty components such as `a||b` are invalid. SCM trims each name,
-normalizes to Unicode NFC, removes duplicates and stores sorted names.
+Use `--task multilabel` explicitly. CSV, JSONL and Parquet imports accept a
+pipe-delimited string such as `bug|urgent` in `label` (or the mapped label column).
+JSONL also accepts arrays such as `["bug", "urgent"]`, and Parquet accepts
+`LIST` columns of UTF-8 strings. Each element must be a nonblank string
+without `|`. An empty list (`[]`) or blank string means no active labels.
+Nulls, control characters and empty components such as `a||b` are invalid.
+SCM trims each name, normalizes it to Unicode NFC, removes duplicates and
+stores the names in sorted order.
 
 ```csv
 x,y,label
@@ -521,20 +545,31 @@ scm evaluate run test.csv --json
 Use finite numeric features for raw tabular training. SCM fits standardization
 on each training fold. For frozen vectors, use `scm sweep` with a target-last
 `data.csv`, or import a dataset and pass `--embeddings` in non-excluded item
-order. Keep test data separate. Mapped imports with `--split-column` can
-instead supply explicit `train`, `val` and optional `test` roles. In that case
-sweep fits and refits only on `train` and selects thresholds on `val`.
+order. A target-last `data.csv` has no split role column. Keep its test rows
+in a separate dataset. Mapped JSONL and Parquet imports can use
+`--split-column` to supply explicit `train`, `val` and optional `test` roles.
+Sweep then fits and refits only on `train` and selects thresholds on `val`.
 For train/test roles without `val`, first run `scm dataset split DIR --strategy kfold`.
 Sweep honors recorded CV and excludes test rows from fitting and selection.
 
 Each trial fits one binary logistic head per training label over the same
 features, with a shared `C` of 1, 0.1 or 10. A single-outcome fold predicts
 that outcome constantly. At least one training label is required. Validation
-and evaluation labels must belong to the training vocabulary. Each threshold
-maximizes its label's F1 over positive validation probabilities, pooling
-out-of-fold predictions for CV. Ties favor the larger cut. The fallback is
-0.5 when no positive F1 is attainable. CV refits use the full training pool.
-`--threshold-target` remains binary-only.
+and evaluation labels must belong to the training vocabulary. By default,
+each threshold maximizes its label's F1 over positive validation probabilities
+capped at 0.99, pooling out-of-fold predictions for CV. Ties favor the larger
+cut. The fallback is 0.5 when no positive F1 is attainable. CV refits use
+the full training pool.
+
+Both `scm train` and `scm sweep` accept `--threshold-target`. For example,
+`--threshold-target 'precision>=0.9'` selects a separate threshold for each
+label to achieve at least 90% precision on validation predictions. If no
+threshold meets the target for a label, SCM uses 0.5 for that label and
+keeps the chosen thresholds for the others. SCM warns and lists the affected
+labels in `sweep/sweep.json` under `unmet_labels` and in the `--json` result
+under `data.unmet_labels`. Both lists describe the winning trial and are
+omitted when no label needs this fallback. Use a fresh `--out` directory
+when changing the multilabel target on a training run.
 
 Trials store `label_thresholds` and mean fold metrics. In the winning manifest,
 `task.classes` orders the linear coefficient rows, intercepts and
@@ -555,7 +590,7 @@ scm sweep DATASET_DIR [--preset NAME] [--out DIR] [--folds N] [--detach]
     [--max-trials N] [--max-minutes N] [--max-threads N] [--max-memory SIZE]
     [--optimize-for OBJECTIVE] [--threshold-target fpr<=NUMBER|precision>=NUMBER]
     [--embeddings FILE] [--right-embeddings FILE] [--split NAME] [--feature-ops JSON]
-    [--pixel-features patch|filters|filters+dinov2|auto] [--json]
+    [--pixel-features patch|filters|filters+dinov2|auto] [--deep-mlp] [--json]
 ```
 
 For segmentation, `patch` is the default. `filters+dinov2` appends bilinearly
@@ -567,9 +602,16 @@ Both options require a DINOv2 segmentation cache and the source images and masks
 imported dataset (`items.parquet`). `--task auto` is regression when every
 target is finite and at least one is fractional, and classification otherwise,
 including integer labels. The default and only preset, `app_baseline`, uses
-grid search. Classification tries `logreg`, `ridge`, `knn`, `prototype`, `rf`,
-`mlp`, `svc`, `lightgbm`, and `xgboost` in that order. The grids match Python,
-including the preset's SVC point (`C=10`, `probability=true`). If any two classes
+grid search. With **fewer than 50 training rows**, classification tries only
+`logreg`, `ridge`, `knn`, `prototype`, and `svc`. Regression, similarity,
+quality scoring, and anomaly detection try only `ridge`. The count excludes
+held-out rows. With few labels, a tree or MLP can win cross-validation by
+chance and score poorly on unseen data. Multi-label always uses `logreg`.
+Explicit family lists in Rust sweep configurations take precedence over the preset.
+
+At **50 or more training rows**, classification tries `logreg`, `ridge`, `knn`, `prototype`, `rf`,
+`mlp`, `svc`, `lightgbm`, and `xgboost` in that order. The preset uses the Python SVC point
+(`C=10`, `probability=true`). If any two classes
 together exceed 7,240 training rows in a fold or the final refit, the sweep
 records SVC as `pruned` before fitting and logs the 200 MiB kernel-cache limit.
 SVC uses Platt scaling for probability metrics and exports calibrated probabilities for
@@ -582,9 +624,11 @@ quality scoring, and anomaly detection try `ridge`, `rf`, `mlp`, `lightgbm`, and
 LightGBM uses four boosting rounds, up to four leaves per tree, and at least
 one sample per leaf. XGBoost uses four boosting rounds and a maximum tree
 depth of three.
-MLP uses four ReLU hidden units and 20 full-batch training epochs at learning
-rate 0.2. As in Python's sweep, a classification
-training fold with only one class fails the trial with `single-class training
+MLP uses four ReLU units per hidden layer and 20 full-batch training epochs at learning
+rate 0.2. From 50 through 1,999 training rows the preset uses one hidden layer.
+At 2,000 or more training rows, it tries depths 1, 2, and 3. Pass `--deep-mlp`
+to `train` or `sweep` to try all three depths whenever the preset includes MLP.
+As in Python's sweep, a classification training fold with only one class fails the trial with `single-class training
 fold`; the sweep records it as failed and continues with the other trials.
 MLP, LightGBM, and XGBoost winners export probabilities for classification
 and scalar scores for regression.
@@ -608,18 +652,33 @@ Presets are `accuracy`, `latency`, `size`, `resources`, `balanced`, `log_loss`,
 (weight `1`). Omitting the flag still ranks classification by accuracy.
 A JSON object keeps the signs you write. A positive weight ranks larger values
 first, so minimizing log loss in JSON is `{"log_loss": -1}`.
-`--threshold-target` is binary only: `fpr<=0.02` or `precision>=0.9`, with a
-finite number from 0 to 1. Multiclass, regression, and segmentation are exit 5
-(`INVALID_INPUT`). The cut uses the winner's out-of-fold probability for the
-second class (`params.classes[1]`), with no extra holdout. A row is positive
-at `p >= t`. Ties take the highest recall, then the lowest false-positive
-rate, then the highest precision, then the highest threshold. Undefined
-precision does not meet `precision>=...`. If nothing meets the target, the
-sweep records `met: false` and a `note` and does not fall back to 0.5.
-`sweep.json` and `head.decision_threshold` store the threshold and the
-out-of-fold precision, recall, and false-positive rate when a cut is chosen.
-`scm predict` labels with a met threshold and still returns probabilities.
-Models without the field are unchanged.
+For binary classification and multilabel tasks, `scm sweep` and `scm train`
+accept `--threshold-target 'fpr<=0.02'` or `--threshold-target 'precision>=0.9'`.
+Quote the target in the shell. The number must be finite and between 0 and 1
+inclusive. Invalid targets and use with multiclass classification, regression,
+or segmentation exit with code 5 (`INVALID_INPUT`).
+
+A prediction is positive at `p >= t`. Among cuts that meet the target, SCM
+prefers higher recall, then lower false-positive rate, then higher precision,
+then the higher threshold. Undefined precision cannot satisfy a precision
+target.
+
+For binary classification, SCM uses the winning trial's out-of-fold
+probabilities for the second class (`params.classes[1]`) without an extra
+holdout. The `decision_threshold` object in `sweep.json` and
+`head.decision_threshold` in the model manifest record the chosen cut,
+precision, recall, and false-positive rate. If no cut qualifies, they record
+`met: false` and a `note`. In that case `scm predict` keeps the model's usual
+decision rule. It still returns probabilities when applying a chosen cut.
+
+For multilabel tasks, each trial applies the target independently to each
+label's pooled validation probabilities. The winning cuts are saved in
+`head.params.thresholds` in `task.classes` order. Only labels that cannot
+meet the target fall back to 0.5. SCM names them in a warning, in
+`sweep.json` under `unmet_labels`, and in the `--json` result under
+`data.unmet_labels`. Each trial in `trials.jsonl` also records its own
+`unmet_labels` when it uses this fallback.
+
 By default the best trial is refit on every row
 and written as a §7.4 artifact in `model_dir` (`manifest.json`,
 `features.safetensors`, `head.safetensors`). `best.json` is not written;
@@ -629,7 +688,8 @@ content-hash fingerprint. A cached `scm embed` run records that encoder's
 name and fingerprint. Without `data.csv`, vectors come from the
 embeddings cache (`SCM_CACHE_DIR`, otherwise `~/.cache/scm/embeddings`) when
 one encoder fingerprint contains every item `content_sha256`, in `item_id`
-order. `--embeddings FILE` is an `.npy` or safetensors matrix aligned with
+order. A matching cache must contain its encoder's `spec.json` or the sweep
+returns `INVALID_INPUT`. `--embeddings FILE` is an `.npy` or safetensors matrix aligned with
 `data.csv` rows or with `items.parquet`. A raw modality with neither a cache nor
 `--embeddings` is exit 6 (`NOT_IMPLEMENTED`); run `scm embed` first. `--json`
 is one `output.json` document with the Python train data keys (`source_dir`
@@ -680,20 +740,31 @@ with fitted tabular state, a labeled CSV/Parquet file (`label` column) or
 an imported dataset (`dataset.json` and `items.parquet` with `features`).
 Parquet supports Snappy, LZ4 (raw and Hadoop), Brotli, and gzip; Zstandard is not
 enabled in Rust yet (its C build breaks the Windows cross-check).
-An imported text dataset (a single `text` modality) is scored when the model
-encoder modality is text. Evaluate encodes each item with that encoder and
-the embedding cache `scm embed` uses, keyed by the manifest encoder
-fingerprint. `--cache` sets the cache root; omitted, or passed with no
-directory, it uses `SCM_CACHE_DIR` or `~/.cache/scm/embeddings`. Rows already
-in that cache are skipped. For cache misses and `--latency`, evaluate uses the
-registry and verified encoder cache described under `scm embed`. With an explicit
-`--model-dir`, it loads local weights and prefers the cached `spec.json` when present. Metrics match scoring those cached embeddings
-from `data.csv`. Raw image scoring is not implemented yet (exit 6,
-`NOT_IMPLEMENTED`, `raw image scoring is not implemented yet`). Audio
-encoders are not implemented (exit 6, `audio encoders are not implemented`).
-A model that is not text and has no fitted tabular encoder is exit 6 as well.
-Rust uses the saved transform and fresh-cache counts. Python refits on
+For tabular data, Rust uses the saved transform and fresh-cache counts. Python refits on
 `DATA`, which can change scores, and reports actual cache writes and skips.
+Models without a fitted tabular encoder also accept the embeddings file `data.csv` directly.
+
+For an imported image, text, audio, or multimodal dataset, evaluate reads
+vectors from the embedding cache using the model's encoder fingerprint and
+each item's `content_sha256`. It scores rows in dataset order, omitting IDs
+in `excluded.txt`. The dataset task and vector width must match the model.
+Metrics match evaluation on the same vectors in `data.csv`. Cache hits count
+toward `n_skipped` because they need no encoding.
+
+`--cache DIR` selects the cache root. The default is `SCM_CACHE_DIR` or
+`~/.cache/scm/embeddings`. For fused vectors, evaluate also recognizes a
+single matching fingerprint in a fit-specific subdirectory.
+
+For an imported text dataset, a text model encodes missing rows live into the
+selected cache root. For these rows and for text `--latency`, evaluate uses the
+registry and verified encoder cache described under `scm embed`. An explicit
+`--model-dir` supplies local weights and prefers the cached `spec.json`.
+
+For other imported non-tabular datasets (image, audio, fusion), an explicit
+`--cache DIR` (or bare `--cache` for the default root) requires a hit for
+every included item and returns exit 5 (`INVALID_INPUT`) if the fingerprint
+or an item is missing. With `--cache` omitted, a miss returns exit 6
+(`NOT_IMPLEMENTED`) with a hint to run `scm embed` first or pass `--cache DIR`.
 
 Classification uses `scm-eval`. `metrics` includes `accuracy` and
 `macro_f1`. `per_class` maps each label to `precision`, `recall`, `f1`, and
@@ -702,7 +773,8 @@ Classification uses `scm-eval`. `metrics` includes `accuracy` and
 5 (`labels not in the model: ...`, hint `Pass data whose labels are a
 subset of the model`). Regression reports the `scm-eval` regression map,
 including `rmse` and `mae`, and omits `per_class` and `confusion_matrix`.
-Another task is exit 6 (`evaluate does not score <task> yet`, hint `Pass a
+Multilabel reports `metrics`, `per_label`, and prediction `rows`. Other tasks
+are exit 6 (`evaluate does not score <task> yet`, hint `Pass a
 classification model`). More than one manifest encoder is exit 6
 (`evaluate supports exactly one encoder`).
 
@@ -719,8 +791,8 @@ for classification.
 Rust-only `--latency` reports `threads` (`--max-threads` or 1), `hardware_profile` (`local`), and
 `encoder_ms_p50`, `encoder_ms_p95`, `head_ms_p50`, `head_ms_p95` (batch size 1, 20 warm-ups, 200 measurements).
 On raw tabular data it times the fitted tabular encoder and the head. On an
-imported text dataset it times one item's text encoder and the head. An embeddings `data.csv` rejects `--latency` with
-exit 5.
+imported text dataset it times one item's text encoder and the head. Embeddings
+`data.csv` and cached-only modalities reject `--latency` with exit 5.
 
 ## Rust `scm export`
 
@@ -942,6 +1014,9 @@ refits a single-encoder classifier on a folder-per-class image dataset. Rust
 requires a model directory. It registers the refit with the source artifact ID as its parent.
 Non-classification tasks and fitted encoder state return `NOT_IMPLEMENTED`.
 `--out` defaults to `retrain` and `--seed` defaults to 0.
+Both `retrain` and `learning-curve` reject invalid saved MLP parameters with
+exit 5 (`INVALID_INPUT`) before fitting. MLP training failures return exit 7
+(`TRAIN_FAILED`).
 
 Populate the embedding cache first. Cache misses return `NOT_IMPLEMENTED`.
 The default cache is `embeddings` or `embeddings-stub` next to the source model,
@@ -1156,7 +1231,7 @@ and `started_at`. The process status is that code:
 | 3 | `UNKNOWN_COMMAND` | unknown command in Python |
 | 4 | `NOT_FOUND` | dataset, sweep, model, or input path missing |
 | 5 | `INVALID_INPUT` | dataset, preset, modality, sweep, split, model, input, `--out`, time budget, trial cap, thread count, or memory cap rejected; `evaluate` label set outside the model; `export` when `--out` exists without `--force`, when `--force` targets a tree that is not empty and not a previous SCM export, or when `--out` is the model, contains it, or is inside it |
-| 6 | `NOT_IMPLEMENTED` | `bench run` with a non-image dataset or only pending encoders; `evaluate` on a task other than classification or regression, a multi-encoder model, or raw input for an unavailable encoder |
+| 6 | `NOT_IMPLEMENTED` | `bench run` with a non-image dataset or only pending encoders; `evaluate` on a task other than classification, multilabel, or regression, a multi-encoder model, or raw input for an unavailable encoder |
 | 7 | `TRAIN_FAILED` | embed, sweep, model export, or predict encoder load failed, a non-directory `--out`, a `--max-memory` cap the process cannot satisfy, a `bench repro` band miss with no member errors, or a `bench parity` tolerance miss; `evaluate` embed failure; `export` I/O (`--out` not a directory, or the parent cannot be created) |
 | 130 | | interrupt at a Rust checkpoint or Python `KeyboardInterrupt` |
 
