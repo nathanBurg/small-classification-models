@@ -1,9 +1,9 @@
 ---
 name: scm
 description: >
-  Train small classifiers on frozen foundation-model embeddings for a
-  fixed label set. Use when training, evaluating, or scoring with the
-  Rust SCM CLI.
+  Train small models for classification, regression, or image
+  segmentation (preview) on frozen foundation-model embeddings. Use when
+  training, evaluating, or scoring with the Rust SCM CLI.
 ---
 
 # SCM
