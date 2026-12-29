@@ -2,23 +2,11 @@
 
 [![GitHits index status](https://index.githits.dev/badge/repositories/github.com/nathanburg/small-classification-models/index-status.svg)](https://index.githits.dev/repositories/github.com/nathanBurg/small-classification-models/)
 
-SCM uses the Rust `scm` CLI to train and run small classical models. The local tabular workflow trains on CSV or Parquet, ranks candidate heads, and saves a portable model for evaluation and prediction.
+**Train small models for classification, regression, or image segmentation (preview) on your own labeled examples, locally on CPU.** SCM turns text, images, or table rows into embeddings with a frozen foundation model (DINOv2, DINOv3, SigLIP 2, MiniLM, E5, or ONNX encoders from Hugging Face), then sweeps small classical heads (logistic regression, ridge regression, SVM, kNN, MLP, random forest, gradient boosting) and keeps the best one. Classification and regression work on text, image, and table examples. Segmentation (preview) works on images with masks and predicts a label for each pixel. No fine-tuning, no GPU, no API calls.
 
-**Status:** Under development (v0.3.5, alpha).
+**Built for agents.** Point your coding agent at [skills/scm/SKILL.md](skills/scm/SKILL.md), tell it what to predict, and it prepares the data, trains, evaluates, and hands back a portable model.
 
-Coding agents: [skills/scm/SKILL.md](skills/scm/SKILL.md).
-
-## Motivation
-
-In 2023, the DINOv2 paper showed that a frozen foundation model can produce general-purpose features that work with a simple downstream classifier, without finetuning the backbone. That result is what inspired me to start this project the same year, and it has been a toolkit I've used ever since.
-
-> These models could greatly simplify the use of images in any system by producing general-purpose visual features, i.e., features that work across image distributions and tasks without finetuning.
-
-— Oquab et al., “DINOv2: Learning Robust Visual Features without Supervision,” *TMLR* (January 2024), [arXiv:2304.07193](https://arxiv.org/abs/2304.07193), abstract, p. 1.
-
-> We evaluate the quality of features by training a simple classifier over a frozen backbone, and do not perform finetuning of the backbone weights. Following previous work, we use a linear model for simplicity, ensuring a reproducible evaluation, despite the fact that classes may not be linearly separable.
-
-— Same paper, §7.1 ImageNet Classification, p. 11.
+**Status:** Under development (v0.3.5, alpha). Site and guides: [smallclassificationmodels.com](https://smallclassificationmodels.com).
 
 ## Install
 
@@ -40,6 +28,18 @@ docker run --rm -p 127.0.0.1:8000:8000 -v "$PWD/model:/model:ro" ghcr.io/nathanb
 ```
 
 See [installation notes](docs/install.md) and the [development setup](CONTRIBUTING.md).
+
+## Motivation
+
+In 2023, the DINOv2 paper showed that a frozen foundation model can produce general-purpose features that work with a simple downstream classifier, without finetuning the backbone. That result is what inspired me to start this project the same year, and it has been a toolkit I've used ever since.
+
+> These models could greatly simplify the use of images in any system by producing general-purpose visual features, i.e., features that work across image distributions and tasks without finetuning.
+
+— Oquab et al., “DINOv2: Learning Robust Visual Features without Supervision,” *TMLR* (January 2024), [arXiv:2304.07193](https://arxiv.org/abs/2304.07193), abstract, p. 1.
+
+> We evaluate the quality of features by training a simple classifier over a frozen backbone, and do not perform finetuning of the backbone weights. Following previous work, we use a linear model for simplicity, ensuring a reproducible evaluation, despite the fact that classes may not be linearly separable.
+
+— Same paper, §7.1 ImageNet Classification, p. 11.
 
 ## Usage
 
